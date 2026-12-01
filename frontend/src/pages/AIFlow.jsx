@@ -85,7 +85,7 @@ export default function AIFlow() {
 
   useEffect(() => { if (flows && current === null && !nodes.length) load(flows[0]); }, [flows]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onConnect = useCallback((c) => setEdges((es) => addEdge({ ...c, label: c.sourceHandle ? BRANCH_LABEL[c.sourceHandle] : undefined }, es.filter((e) => !(e.source === c.source && (e.sourceHandle || null) === (c.sourceHandle || null))))), [setEdges]);
+  const onConnect = useCallback((c) => setEdges((es) => addEdge({ ...c, label: c.sourceHandle ? BRANCH_LABEL[c.sourceHandle] : undefined }, es)), [setEdges]);
   const selected = useMemo(() => nodes.find((n) => n.id === sel), [nodes, sel]);
   const add = (type) => {
     const id = `n${Date.now().toString(36)}`;

@@ -309,10 +309,13 @@ def _graph(wf: dict):
 
 
 def _next(edges: list, src: str, branch: str | None):
-    for e in edges:
-        if e.get("source") == src and (branch is None or (e.get("sourceHandle") or "yes") == branch):
-            return e.get("target")
-    return None
+    nxt = _nexts(edges, src, branch)
+    return nxt[0] if nxt else None
+
+
+def _nexts(edges: list, src: str, branch: str | None) -> list:
+    return [e.get("target") for e in edges
+            if e.get("source") == src and (branch is None or (e.get("sourceHandle") or "yes") == branch)]
 
 
 async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
@@ -323,15 +326,25 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
     status, error = "completed", None
     nodes, edges, cur = _graph(wf)
     ctx: dict = {}
+    pending: list = []
+    if cur and nodes.get(cur) is None:
+        cur = None
+    trig = next((n for n in nodes.values() if (n.get("data") or {}).get("type") == "trigger"), None)
+    if trig:
+        firsts = _nexts(edges, trig["id"], None)
+        pending = [(t, {}) for t in firsts[1:]]
     i = -1
-    while cur:
+    while cur or pending:
+        if not cur:
+            cur, ctx = pending.pop(0)
         i += 1
         if i >= MAX_STEPS:
             status, error = "failed", f"Melebihi {MAX_STEPS} langkah (loop protection)"
             break
         node = nodes.get(cur)
         if not node:
-            break
+            cur = None
+            continue
         t, p = (node.get("data") or {}).get("type"), (node.get("data") or {}).get("params") or {}
         entry = {"index": i, "node_id": cur, "type": t, "status": "ok", "detail": None, "at": now_iso()}
         branch = None
@@ -382,8 +395,10 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
                 if p.get("text"):
                     await send_and_store(conv, "text", "workflow", render(p["text"], contact, incoming))
                 await _push_step(run["id"], entry)
-                status = "stopped"
-                break
+                if status != "failed":
+                    status = "stopped"
+                cur = None
+                continue
             elif t == "condition":
                 branch = "yes" if check_condition(p, contact, incoming) else "no"
                 entry["detail"] = branch
@@ -412,17 +427,21 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
                     raise RuntimeError(m["error"])
             elif t == "stop":
                 await _push_step(run["id"], entry)
-                status = "stopped"
-                break
+                if status != "failed":
+                    status = "stopped"
+                cur = None
+                continue
             else:
                 raise RuntimeError(f"Step tidak dikenal: {t}")
             await _push_step(run["id"], entry)
-            cur = _next(edges, cur, branch)
+            nxt = _nexts(edges, cur, branch)
+            pending = [(n, dict(ctx)) for n in nxt[1:]] + pending
+            cur = nxt[0] if nxt else None
         except Exception as exc:
             entry.update(status="failed", detail=str(exc)[:300])
             await _push_step(run["id"], entry)
             status, error = "failed", f"Step {i + 1} ({t}): {exc}"
-            break
+            cur = None
     await db.workflow_runs.update_one({"id": run["id"]}, {"$set": {"status": status, "error": error, "finished_at": now_iso()}})
     level = "error" if status == "failed" else "info"
     await log_event("workflow", f"Workflow '{wf['name']}' {status}" + (f": {error}" if error else ""), level, conv["device_id"], {"run_id": run["id"]})

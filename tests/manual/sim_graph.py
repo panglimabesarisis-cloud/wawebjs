@@ -12,7 +12,8 @@ async def main():
         {"id": "n", "type": "block", "data": {"type": "set_tag", "params": {"tag": "no-branch"}}},
         {"id": "h", "type": "block", "data": {"type": "handoff", "params": {}}}],
         "edges": [{"source": "t", "target": "c"}, {"source": "c", "target": "y", "sourceHandle": "yes"},
-                  {"source": "c", "target": "n", "sourceHandle": "no"}, {"source": "y", "target": "h"}]}
+                  {"source": "c", "target": "n", "sourceHandle": "no"}, {"source": "y", "target": "h"},
+                  {"source": "c", "target": "n", "sourceHandle": "yes"}]}
     await db.contacts.insert_one({"id": "TEST_c", "tags": []})
     await db.conversations.insert_one({"id": "TEST_conv", "device_id": "TEST_dev", "chat_jid": "x@s.whatsapp.net", "contact_id": "TEST_c"})
     conv = {"id": "TEST_conv", "device_id": "TEST_dev", "chat_jid": "x@s.whatsapp.net"}
