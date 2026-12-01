@@ -1,5 +1,5 @@
 import { Handle, Position } from "@xyflow/react";
-import { BLOCK, BRANCH_LABEL, summary } from "@/components/flow/blocks";
+import { BLOCK, BRANCH_LABEL, buttonOpts, summary } from "@/components/flow/blocks";
 
 export function FlowNode({ data, selected }) {
   const b = BLOCK[data.type] || { letter: "?", color: "#94A3B8", label: data.type };
@@ -12,7 +12,16 @@ export function FlowNode({ data, selected }) {
         <span className="truncate text-[12px] font-semibold text-slate-100">{data.label || b.label}</span>
       </div>
       <div className="mt-1 line-clamp-2 text-[11px] leading-snug text-slate-400">{summary(data.type, data.params)}</div>
-      {b.branches ? (
+      {data.type === "buttons" ? (
+        <div className="mt-2 space-y-1">
+          {buttonOpts(data.params).map((o, i) => (
+            <div key={i} className="relative rounded bg-[#0A0F1C] px-2 py-1 text-[10px] text-slate-300">{o}
+              <Handle id={`opt${i}`} type="source" position={Position.Right} className="!h-2.5 !w-2.5 !border-0 !bg-[#3B82F6]" />
+            </div>
+          ))}
+          {!buttonOpts(data.params).length && <div className="text-[10px] text-slate-500">Tambah pilihan di panel kanan</div>}
+        </div>
+      ) : b.branches ? (
         <div className="mt-2 flex justify-between text-[10px] font-semibold">
           {b.branches.map((h, i) => (
             <span key={h} className={h === "yes" ? "text-emerald-400" : "text-red-400"}>

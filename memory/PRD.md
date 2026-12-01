@@ -47,3 +47,11 @@ User choices: koneksi WhatsApp asli via scan QR; login email + password; master 
 - Fase 2/3 dari rencana tambahan (belum diotorisasi).
 - Google Drive belum terhubung (hapus file ratecard via Drive belum aktif).
 
+
+## 2026-12-01 — AI Flow: cabang bebas + blok baru
+- Satu titik keluar bisa ke banyak blok (fan-out); semua cabang dijalankan, Stop/Hand over hanya mengakhiri cabangnya.
+- Blok baru: Date picker, Incoming Form (trigger via POST /api/v1/forms/{workflow_id} dengan token device), Greeting (sekali per kontak), Send WhatsApp to artist/client/assistant, Ask question, Buttons (cabang per pilihan), Form (tanya satu per satu), Offer package, Negotiate (AI, cabang Deal/Tidak deal).
+- Blok interaktif menunggu balasan pelanggan (conversation.flow_wait, kedaluwarsa 24 jam) lalu melanjutkan flow; jawaban disimpan sebagai variabel {{nama}}.
+- Palet blok punya pencarian + filter grup.
+- Belum: Invoice, Contract, Payment Stripe (menyusul).
+

@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 import engine
-from core import db, now_iso, new_id
-from wa_manager import manager, to_jid
+from core import db, now_iso
+from wa_manager import manager
 
 router = APIRouter(prefix="/api/v1")
 P = {"_id": 0}
@@ -45,21 +45,36 @@ class MediaIn(BaseModel):
 
 async def _conversation_for(dev: dict, to: str) -> dict:
     try:
-        jid = to_jid(to)
+        conv, _ = await engine.conv_for_phone(dev["id"], to)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
-    chat_jid = f"{jid.User}@{jid.Server}"
-    ts = now_iso()
-    contact = await db.contacts.find_one_and_update(
-        {"device_id": dev["id"], "jid": chat_jid},
-        {"$setOnInsert": {"id": new_id(), "phone": jid.User, "name": jid.User, "tags": [], "created_at": ts}},
-        upsert=True, projection=P, return_document=True)
-    return await db.conversations.find_one_and_update(
-        {"device_id": dev["id"], "chat_jid": chat_jid},
-        {"$setOnInsert": {"id": new_id(), "contact_id": contact["id"], "contact_name": contact["name"], "phone": jid.User,
-                          "assigned_agent_id": None, "assigned_agent_name": None, "handoff": False,
-                          "automation_paused": False, "unread": 0, "created_at": ts, "last_message_at": ts}},
-        upsert=True, projection=P, return_document=True)
+    return conv
+
+
+class FormIn(BaseModel):
+    to: str = Field(min_length=5, max_length=60)
+    name: str | None = Field(None, max_length=100)
+    fields: dict = {}
+
+
+@router.post("/forms/{workflow_id}")
+async def submit_form(workflow_id: str, body: FormIn, dev: dict = Depends(token_device)):
+    wf = await db.workflow_definitions.find_one({"id": workflow_id, "active": True, "trigger.type": "form"}, P)
+    if not wf or (wf.get("device_ids") and dev["id"] not in wf["device_ids"]):
+        raise HTTPException(404, "Flow dengan trigger Incoming Form tidak ditemukan / tidak aktif")
+    if dev["status"] != "connected" or not await manager.is_connected(dev["id"]):
+        raise HTTPException(409, {"error": "device_not_connected", "message": "Device tidak terhubung"})
+    try:
+        conv, contact = await engine.conv_for_phone(dev["id"], body.to)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    if body.name:
+        await db.contacts.update_one({"id": contact["id"]}, {"$set": {"name": body.name}})
+        contact["name"] = body.name
+    vars_ = {str(k)[:40]: str(v)[:1000] for k, v in list(body.fields.items())[:30]}
+    text = "\n".join(f"{k}: {v}" for k, v in vars_.items())
+    await engine.execute_workflow(wf, conv, contact, {"text": text, "type": "form", "device_id": dev["id"]}, init_vars=vars_)
+    return {"ok": True, "conversation_id": conv["id"]}
 
 
 async def _send(dev: dict, to: str, kind: str, text: str = "", url: str | None = None, filename: str | None = None):

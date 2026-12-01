@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import hashlib
 import hmac
 import json
@@ -15,7 +16,11 @@ import google_api as gapi
 from core import db, log, log_event, new_id, now_iso
 from wa_manager import manager, DeviceNotConnected
 
-MAX_STEPS = 25
+MAX_STEPS = 60
+WAIT_HOURS = 24
+SEND_TYPES = ("send_text", "send_image", "send_document", "ai_reply", "send_ratecard", "greeting", "send_wa_client", "send_wa_artist",
+              "send_wa_assistant", "ask_question", "buttons", "form", "date_picker", "offer_package", "negotiate")
+INPUT_TYPES = ("ask_question", "buttons", "form", "date_picker", "offer_package", "negotiate")
 LOOP_WINDOW_SEC = 60
 LOOP_MAX_RUNS = 10
 AI_MODEL = ("openai", "gpt-6-luna")
@@ -178,9 +183,12 @@ async def send_and_store(conv: dict, kind: str, sender: str, text: str = "", url
 
 
 # ---------- Workflow ----------
-def render(text: str, contact: dict, incoming: dict) -> str:
-    return (text or "").replace("{{name}}", contact.get("name") or "").replace("{{phone}}", contact.get("phone") or "") \
+def render(text: str, contact: dict, incoming: dict, vars: dict | None = None) -> str:
+    out = (text or "").replace("{{name}}", contact.get("name") or "").replace("{{phone}}", contact.get("phone") or "") \
         .replace("{{message}}", incoming.get("text") or "")
+    for k, v in (vars or {}).items():
+        out = out.replace("{{" + k + "}}", str(v))
+    return out
 
 
 def with_menu(text: str, options: list[str]) -> str:
@@ -226,7 +234,35 @@ def trigger_match(wf: dict, incoming: dict) -> bool:
     tr = wf.get("trigger") or {}
     if tr.get("type") == "keyword":
         return keyword_match(incoming.get("text"), tr.get("keywords", []), tr.get("match", "contains"))
-    return True
+    return tr.get("type") != "form"
+
+
+async def conv_for_phone(device_id: str, to: str) -> tuple[dict, dict]:
+    from wa_manager import to_jid
+    jid = to_jid(to)
+    chat_jid = f"{jid.User}@{jid.Server}"
+    ts = now_iso()
+    contact = await db.contacts.find_one_and_update(
+        {"device_id": device_id, "jid": chat_jid},
+        {"$setOnInsert": {"id": new_id(), "phone": jid.User, "name": jid.User, "tags": [], "created_at": ts}},
+        upsert=True, projection={"_id": 0}, return_document=True)
+    conv = await db.conversations.find_one_and_update(
+        {"device_id": device_id, "chat_jid": chat_jid},
+        {"$setOnInsert": {"id": new_id(), "contact_id": contact["id"], "contact_name": contact["name"], "phone": jid.User,
+                          "assigned_agent_id": None, "assigned_agent_name": None, "handoff": False,
+                          "automation_paused": False, "unread": 0, "created_at": ts, "last_message_at": ts}},
+        upsert=True, projection={"_id": 0}, return_document=True)
+    return conv, contact
+
+
+def _pick(reply: str, opts: list[str]) -> int | None:
+    r = (reply or "").strip().lower()
+    if r.isdigit() and 1 <= int(r) <= len(opts):
+        return int(r) - 1
+    for i, o in enumerate(opts):
+        if r and (r == o.lower() or o.lower() in r):
+            return i
+    return None
 
 
 async def run_automation(conv_id: str, incoming: dict):
@@ -235,8 +271,14 @@ async def run_automation(conv_id: str, incoming: dict):
         if conv.get("handoff") or conv.get("automation_paused"):
             await log_event("workflow", "Automation dilewati: handoff/pause aktif", "info", conv["device_id"], {"conversation_id": conv_id})
             return
-        since = (datetime.now(timezone.utc) - timedelta(seconds=LOOP_WINDOW_SEC)).isoformat()
         contact = await db.contacts.find_one({"id": conv["contact_id"]}, {"_id": 0}) or {}
+        w = conv.get("flow_wait")
+        if w and w.get("at", "") >= (datetime.now(timezone.utc) - timedelta(hours=WAIT_HOURS)).isoformat():
+            wf = await db.workflow_definitions.find_one({"id": w["workflow_id"], "active": True}, {"_id": 0})
+            if wf:
+                await execute_workflow(wf, conv, contact, incoming, resume=w)
+                return
+        since = (datetime.now(timezone.utc) - timedelta(seconds=LOOP_WINDOW_SEC)).isoformat()
         flows = await db.workflow_definitions.find({"active": True}, {"_id": 0}).sort("priority", 1).to_list(200)
         for wf in flows:
             if wf.get("device_ids") and conv["device_id"] not in wf["device_ids"]:
@@ -318,21 +360,24 @@ def _nexts(edges: list, src: str, branch: str | None) -> list:
             if e.get("source") == src and (branch is None or (e.get("sourceHandle") or "yes") == branch)]
 
 
-async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
+async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict, resume: dict | None = None, init_vars: dict | None = None):
     run = {"id": new_id(), "workflow_id": wf["id"], "workflow_name": wf["name"], "conversation_id": conv["id"],
            "device_id": conv["device_id"], "message_id": incoming.get("id"), "status": "running", "steps": [],
-           "error": None, "started_at": now_iso(), "finished_at": None}
+           "error": None, "started_at": now_iso(), "finished_at": None, "resumed": bool(resume)}
     await db.workflow_runs.insert_one(run)
     status, error = "completed", None
     nodes, edges, cur = _graph(wf)
-    ctx: dict = {}
+    ctx: dict = {"vars": dict(init_vars or {})}
     pending: list = []
-    if cur and nodes.get(cur) is None:
-        cur = None
     trig = next((n for n in nodes.values() if (n.get("data") or {}).get("type") == "trigger"), None)
     if trig:
         firsts = _nexts(edges, trig["id"], None)
-        pending = [(t, {}) for t in firsts[1:]]
+        pending = [(t, copy.deepcopy(ctx)) for t in firsts[1:]]
+    reply_for = None
+    if resume:
+        cur, ctx, pending, reply_for = resume["node_id"], resume.get("ctx") or {"vars": {}}, [tuple(x) for x in resume.get("pending") or []], resume["node_id"]
+    await db.conversations.update_one({"id": conv["id"]}, {"$unset": {"flow_wait": ""}})
+    R = lambda s: render(s, contact, incoming, ctx.get("vars"))  # noqa: E731
     i = -1
     while cur or pending:
         if not cur:
@@ -349,18 +394,49 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
         entry = {"index": i, "node_id": cur, "type": t, "status": "ok", "detail": None, "at": now_iso()}
         branch = None
         try:
-            if t in ("send_text", "send_image", "send_document", "ai_reply", "send_ratecard") and await _handoff_active(conv["id"]):
+            if t in SEND_TYPES and await _handoff_active(conv["id"]):
                 entry.update(status="stopped", detail="Handoff aktif, automation dihentikan")
                 status = "stopped"
                 await _push_step(run["id"], entry)
                 break
-            if t == "send_text":
-                m = await send_and_store(conv, "text", "workflow", with_menu(render(p.get("text"), contact, incoming), p.get("options")))
+            if t in INPUT_TYPES:
+                got = (incoming.get("text") or "") if cur == reply_for else None
+                reply_for = None
+                res = await _input_step(t, p, ctx, got, conv, contact, incoming, R, wf)
+                if res == "wait":
+                    entry.update(status="waiting", detail="menunggu balasan pelanggan")
+                    await _push_step(run["id"], entry)
+                    await db.conversations.update_one({"id": conv["id"]}, {"$set": {"flow_wait": {
+                        "workflow_id": wf["id"], "node_id": cur, "ctx": ctx, "pending": [list(x) for x in pending], "at": now_iso()}}})
+                    status = "waiting"
+                    break
+                branch, entry["detail"] = res
+            elif t == "greeting":
+                done = wf["id"] in (contact.get("greeted") or [])
+                if done and p.get("once", True):
+                    entry["detail"] = "sudah pernah disapa"
+                else:
+                    m = await send_and_store(conv, "text", "workflow", R(p.get("text") or "Halo {{name}}!"))
+                    if m["status"] == "failed":
+                        raise RuntimeError(m["error"])
+                    await db.contacts.update_one({"id": contact["id"]}, {"$addToSet": {"greeted": wf["id"]}})
+            elif t in ("send_wa_client", "send_wa_artist", "send_wa_assistant"):
+                target = conv
+                if t != "send_wa_client":
+                    if not p.get("phone"):
+                        raise RuntimeError("Nomor tujuan belum diisi")
+                    target, _ = await conv_for_phone(conv["device_id"], p["phone"])
+                m = await send_and_store(target, "text", "workflow", R(p.get("text")))
+                if m["status"] == "failed":
+                    raise RuntimeError(m["error"])
+                entry["detail"] = target.get("phone") or target["chat_jid"]
+            elif t == "send_text":
+                m = await send_and_store(conv, "text", "workflow", with_menu(R(p.get("text")), p.get("options")))
                 if m["status"] == "failed":
                     raise RuntimeError(m["error"])
             elif t in ("send_image", "send_document"):
                 kind = t.split("_")[1]
-                m = await send_and_store(conv, kind, "workflow", render(p.get("caption"), contact, incoming), url=p.get("url"), filename=p.get("filename"))
+                m = await send_and_store(conv, kind, "workflow", R(p.get("caption")), url=p.get("url"), filename=p.get("filename"))
                 if m["status"] == "failed":
                     raise RuntimeError(m["error"])
             elif t == "set_tag":
@@ -393,7 +469,7 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
                 await db.conversations.update_one({"id": conv["id"]}, {"$set": {"handoff": True, "automation_paused": True, "handoff_at": now_iso()}})
                 await log_event("workflow", "Handoff ke manusia via workflow", "info", conv["device_id"], {"conversation_id": conv["id"]})
                 if p.get("text"):
-                    await send_and_store(conv, "text", "workflow", render(p["text"], contact, incoming))
+                    await send_and_store(conv, "text", "workflow", R(p["text"]))
                 await _push_step(run["id"], entry)
                 if status != "failed":
                     status = "stopped"
@@ -403,25 +479,25 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
                 branch = "yes" if check_condition(p, contact, incoming) else "no"
                 entry["detail"] = branch
             elif t == "check_calendar":
-                d = parse_date(incoming.get("text"))
+                d = date.fromisoformat(ctx["date"]) if ctx.get("date") else parse_date(incoming.get("text"))
                 if not d:
                     branch, entry["detail"] = "no", "tanggal tidak ditemukan di pesan"
                 else:
-                    ctx["date"] = d
+                    ctx["date"] = d.isoformat()
                     free = await gapi.is_day_free(d, p.get("calendar_id") or "primary")
                     branch, entry["detail"] = ("yes" if free else "no"), f"{d.isoformat()} {'kosong' if free else 'terisi'}"
             elif t == "create_event":
-                d = ctx.get("date") or parse_date(incoming.get("text"))
+                d = date.fromisoformat(ctx["date"]) if ctx.get("date") else parse_date(incoming.get("text"))
                 if not d:
                     raise RuntimeError("Tanggal acara tidak ditemukan di pesan")
-                ev = await gapi.create_event({"summary": render(p.get("title") or "Booking {{name}}", contact, incoming),
+                ev = await gapi.create_event({"summary": R(p.get("title") or "Booking {{name}}"),
                                               "description": f"WhatsApp +{contact.get('phone')}: {incoming.get('text')}",
                                               "start": d.isoformat(), "all_day": True}, p.get("calendar_id") or "primary")
                 entry["detail"] = f"{d.isoformat()} {ev.get('id', '')}"
             elif t == "send_ratecard":
                 if not p.get("spreadsheet_id"):
                     raise RuntimeError("File ratecard belum dipilih")
-                text = await gapi.ratecard_text(p["spreadsheet_id"], p.get("tab"), render(p.get("intro"), contact, incoming))
+                text = await gapi.ratecard_text(p["spreadsheet_id"], p.get("tab"), R(p.get("intro")))
                 m = await send_and_store(conv, "text", "workflow", text)
                 if m["status"] == "failed":
                     raise RuntimeError(m["error"])
@@ -451,6 +527,83 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
 
 async def _push_step(run_id: str, entry: dict):
     await db.workflow_runs.update_one({"id": run_id}, {"$push": {"steps": entry}})
+
+
+async def _say(conv: dict, text: str):
+    m = await send_and_store(conv, "text", "workflow", text)
+    if m["status"] == "failed":
+        raise RuntimeError(m["error"])
+
+
+async def _input_step(t: str, p: dict, ctx: dict, got: str | None, conv: dict, contact: dict, incoming: dict, R, wf: dict):
+    v = ctx.setdefault("vars", {})
+    if t == "ask_question":
+        if got is None:
+            await _say(conv, R(p.get("text") or "Boleh dijelaskan kebutuhan Anda?"))
+            return "wait"
+        v[p.get("var") or "answer"] = got
+        return None, got[:80]
+    if t == "date_picker":
+        if got is None:
+            await _say(conv, R(p.get("text") or "Tanggal berapa acaranya? Contoh: 25/12/2026"))
+            return "wait"
+        d = parse_date(got)
+        if not d:
+            await _say(conv, R(p.get("retry_text") or "Maaf, tanggalnya belum terbaca. Kirim dengan format 25/12/2026 ya."))
+            return "wait"
+        ctx["date"] = d.isoformat()
+        v[p.get("var") or "date"] = d.strftime("%d/%m/%Y")
+        return None, d.isoformat()
+    if t in ("buttons", "offer_package"):
+        opts = [o.strip() for o in (p.get("options") or []) if o and o.strip()]
+        intro = p.get("text") or ("Berikut paket kami:" if t == "offer_package" else "Silakan pilih:")
+        if got is None:
+            await _say(conv, with_menu(R(intro), opts))
+            return "wait"
+        idx = _pick(got, opts)
+        if idx is None:
+            await _say(conv, with_menu("Maaf, pilihan belum dikenali. " + R(intro), opts))
+            return "wait"
+        v[p.get("var") or ("package" if t == "offer_package" else "choice")] = opts[idx]
+        return (f"opt{idx}" if t == "buttons" else None), opts[idx]
+    if t == "form":
+        fields = [f for f in (p.get("fields") or []) if (f.get("label") or "").strip()]
+        if not fields:
+            return None, "form kosong"
+        if got is None:
+            ctx["_fi"] = 0
+            await _say(conv, R(f"{p.get('text') or 'Mohon isi data berikut ya.'}\n\n{fields[0]['label']}"))
+            return "wait"
+        fi = min(int(ctx.get("_fi") or 0), len(fields) - 1)
+        v[fields[fi].get("var") or f"field{fi + 1}"] = got
+        if fi + 1 < len(fields):
+            ctx["_fi"] = fi + 1
+            await _say(conv, R(fields[fi + 1]["label"]))
+            return "wait"
+        ctx.pop("_fi", None)
+        return None, f"{len(fields)} isian"
+    deal = [k.strip() for k in (p.get("deal_keywords") or "deal, setuju, sepakat").split(",") if k.strip()]
+    nodeal = [k.strip() for k in (p.get("cancel_keywords") or "batal, tidak jadi, gak jadi").split(",") if k.strip()]
+    if got is not None:
+        if keyword_match(got, nodeal):
+            return "no", "tidak deal"
+        if keyword_match(got, deal):
+            v["deal"] = got
+            return "yes", "deal"
+        ctx["_round"] = int(ctx.get("_round") or 0) + 1
+        if ctx["_round"] >= int(p.get("rounds") or 3):
+            ctx.pop("_round", None)
+            return "no", "batas putaran negosiasi"
+    else:
+        ctx["_round"] = 0
+    rules = (f"Kamu sedang bernegosiasi harga dengan pelanggan.\nPenawaran: {R(p.get('offer') or '-')}\n"
+             f"Harga normal: {p.get('price') or '-'}. Harga terendah yang boleh diberikan: {p.get('min_price') or '-'}.\n"
+             "Jangan pernah menawarkan di bawah harga terendah. Jika pelanggan setuju, minta ia membalas 'deal'.")
+    ok = await ai_reply(conv, incoming, await get_ai_settings(), force=True,
+                        kb={"text": rules, "agent_id": p.get("agent_id"), "mode": "general"}, workflow_name=wf["name"])
+    if not ok:
+        return "no", "AI tidak membalas"
+    return "wait"
 
 
 async def assign(conv_id: str, agent: dict | None, by: dict | None):

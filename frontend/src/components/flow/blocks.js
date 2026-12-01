@@ -1,29 +1,48 @@
 export const BLOCKS = [
+  { type: "date_picker", label: "Date picker", letter: "D", color: "#F5A524", group: "Input" },
   { type: "trigger", label: "Incoming Message", letter: "I", color: "#F5A524", group: "Trigger", unique: true },
+  { key: "trigger_form", type: "trigger", preset: { type: "form" }, label: "Incoming Form", letter: "I", color: "#3B82F6", group: "Trigger", unique: true },
+  { type: "ai_knowledge", label: "AI Knowledge", letter: "K", color: "#3B82F6", group: "AI" },
+  { type: "greeting", label: "Greeting", letter: "G", color: "#F5A524", group: "Pesan" },
   { type: "send_text", label: "Send message", letter: "S", color: "#F5A524", group: "Pesan" },
+  { type: "send_wa_artist", label: "Send WhatsApp to artist", letter: "S", color: "#F87171", group: "Pesan" },
+  { type: "send_wa_client", label: "Send WhatsApp to client", letter: "S", color: "#F87171", group: "Pesan" },
+  { type: "send_wa_assistant", label: "Send WhatsApp to assistant", letter: "S", color: "#F87171", group: "Pesan" },
+  { type: "ask_question", label: "Ask question", letter: "A", color: "#3B82F6", group: "Input" },
+  { type: "buttons", label: "Buttons", letter: "B", color: "#3B82F6", group: "Input" },
+  { type: "form", label: "Form", letter: "F", color: "#3B82F6", group: "Input" },
+  { type: "check_calendar", label: "Check calendar", letter: "C", color: "#F87171", group: "Kalender", branches: ["yes", "no"] },
+  { type: "offer_package", label: "Offer package", letter: "O", color: "#F87171", group: "Penjualan" },
+  { type: "condition", label: "Condition", letter: "C", color: "#22C55E", group: "Logika", branches: ["yes", "no"] },
+  { type: "negotiate", label: "Negotiate", letter: "N", color: "#22C55E", group: "Penjualan", branches: ["yes", "no"] },
+  { type: "handoff", label: "Hand over", letter: "H", color: "#FB923C", group: "Tim" },
+  { type: "create_event", label: "Booking ready", letter: "B", color: "#FB923C", group: "Kalender" },
+  { type: "send_ratecard", label: "Rate Card", letter: "R", color: "#F87171", group: "Penjualan" },
   { type: "send_image", label: "Send image", letter: "G", color: "#F5A524", group: "Pesan" },
   { type: "send_document", label: "Send document", letter: "D", color: "#F5A524", group: "Pesan" },
-  { type: "ai_knowledge", label: "AI Knowledge", letter: "K", color: "#3B82F6", group: "AI" },
   { type: "ai_reply", label: "AI reply", letter: "A", color: "#3B82F6", group: "AI" },
-  { type: "condition", label: "Condition", letter: "C", color: "#22C55E", group: "Logika", branches: ["yes", "no"] },
   { type: "delay", label: "Delay", letter: "W", color: "#22C55E", group: "Logika" },
   { type: "set_tag", label: "Set tag", letter: "T", color: "#22C55E", group: "Logika" },
-  { type: "check_calendar", label: "Check calendar", letter: "C", color: "#F87171", group: "Kalender", branches: ["yes", "no"] },
-  { type: "create_event", label: "Booking ready", letter: "B", color: "#F87171", group: "Kalender" },
-  { type: "send_ratecard", label: "Rate Card", letter: "R", color: "#F87171", group: "Ratecard" },
   { type: "call_webhook", label: "Call webhook", letter: "W", color: "#3B82F6", group: "Integrasi" },
   { type: "assign_agent", label: "Assign agent", letter: "A", color: "#FB923C", group: "Tim" },
-  { type: "handoff", label: "Hand over", letter: "H", color: "#FB923C", group: "Tim" },
   { type: "stop", label: "Stop", letter: "X", color: "#94A3B8", group: "Logika" },
 ];
 
-export const BLOCK = Object.fromEntries(BLOCKS.map((b) => [b.type, b]));
+export const GROUPS = [...new Set(BLOCKS.map((b) => b.group))];
+export const BLOCK = Object.fromEntries(BLOCKS.filter((b) => !b.key).map((b) => [b.type, b]));
 export const BRANCH_LABEL = { yes: "Ya", no: "Tidak" };
-export const BRANCH_HINT = { condition: { yes: "Terpenuhi", no: "Tidak" }, check_calendar: { yes: "Tanggal kosong", no: "Penuh / tak ada tanggal" } };
+export const BRANCH_HINT = { condition: { yes: "Terpenuhi", no: "Tidak" }, check_calendar: { yes: "Tanggal kosong", no: "Penuh / tak ada tanggal" }, negotiate: { yes: "Deal", no: "Tidak deal" } };
+export const buttonOpts = (p = {}) => (p.options || []).filter((o) => o && o.trim());
 
 export function summary(type, p = {}) {
   switch (type) {
-    case "trigger": return p.type === "incoming_message" ? "Setiap pesan masuk" : `Keyword: ${p.keywords || "-"}`;
+    case "trigger": return p.type === "incoming_message" ? "Setiap pesan masuk" : p.type === "form" ? "Form masuk via API" : `Keyword: ${p.keywords || "-"}`;
+    case "greeting": case "ask_question": case "date_picker": case "send_wa_client": return (p.text || "").slice(0, 70) || "Teks belum diisi";
+    case "send_wa_artist": case "send_wa_assistant": return `${p.phone || "nomor?"}: ${(p.text || "").slice(0, 50)}`;
+    case "buttons": return `${buttonOpts(p).length} pilihan`;
+    case "offer_package": return `${buttonOpts(p).length} paket`;
+    case "form": return `${(p.fields || []).length} isian`;
+    case "negotiate": return p.min_price ? `Min ${p.min_price}` : "Negosiasi harga dengan AI";
     case "send_text": return (p.text || "").slice(0, 70) + ((p.options || []).filter(Boolean).length ? ` [+${p.options.filter(Boolean).length} menu]` : "");
     case "send_image": case "send_document": return p.url || "URL belum diisi";
     case "condition": return p.type === "business_hours" ? `Jam kerja ${p.start || "08:00"}–${p.end || "17:00"}` : `${p.type === "has_tag" ? "Tag" : "Kata"}: ${p.value || "-"}`;

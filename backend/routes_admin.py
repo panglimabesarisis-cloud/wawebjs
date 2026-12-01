@@ -331,7 +331,7 @@ class Condition(BaseModel):
 
 
 class Trigger(BaseModel):
-    type: Literal["incoming_message", "keyword"] = "keyword"
+    type: Literal["incoming_message", "keyword", "form"] = "keyword"
     keywords: list[str] = []
     match: Literal["contains", "exact", "starts_with"] = "contains"
 

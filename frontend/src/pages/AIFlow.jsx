@@ -7,7 +7,7 @@ import { useApi, useFetch, errMsg } from "@/lib/api";
 import { PageHeader } from "@/components/PageHeader";
 import { FlowNode } from "@/components/flow/FlowNode";
 import { BlockEditor } from "@/components/flow/BlockEditor";
-import { BLOCKS, BLOCK, BRANCH_LABEL, TEMPLATES, starterFlow, tidy } from "@/components/flow/blocks";
+import { BLOCKS, BLOCK, BRANCH_LABEL, GROUPS, TEMPLATES, buttonOpts, starterFlow, tidy } from "@/components/flow/blocks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -27,13 +27,18 @@ function toGraph(wf) {
 
 function Palette({ onAdd, hasTrigger }) {
   const [q, setQ] = useState("");
-  const list = BLOCKS.filter((b) => b.label.toLowerCase().includes(q.toLowerCase()) && !(b.unique && hasTrigger));
+  const [g, setG] = useState("all");
+  const list = BLOCKS.filter((b) => b.label.toLowerCase().includes(q.toLowerCase()) && (g === "all" || b.group === g) && !(b.unique && hasTrigger));
   return (
     <div className="flex h-full flex-col gap-2 p-3">
       <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari blok…" className="rounded-xl" data-testid="palette-search" />
+      <Select value={g} onValueChange={setG}>
+        <SelectTrigger className="rounded-xl" data-testid="palette-group"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="all">Semua</SelectItem>{GROUPS.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent>
+      </Select>
       <div className="flex-1 space-y-2 overflow-y-auto pr-1">
         {list.map((b) => (
-          <button key={b.type} onClick={() => onAdd(b.type)} data-testid={`palette-${b.type}`}
+          <button key={b.key || b.type} onClick={() => onAdd(b.type, b.preset)} data-testid={`palette-${b.key || b.type}`}
             className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-sm text-slate-800 transition-colors hover:border-[#5B4521]">
             <span className="flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold text-[#0A0F1C]" style={{ background: b.color }}>{b.letter}</span>
             {b.label}
@@ -85,12 +90,17 @@ export default function AIFlow() {
 
   useEffect(() => { if (flows && current === null && !nodes.length) load(flows[0]); }, [flows]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onConnect = useCallback((c) => setEdges((es) => addEdge({ ...c, label: c.sourceHandle ? BRANCH_LABEL[c.sourceHandle] : undefined }, es)), [setEdges]);
+  const onConnect = useCallback((c) => {
+    const src = nodes.find((n) => n.id === c.source);
+    const opt = c.sourceHandle?.startsWith("opt") ? buttonOpts(src?.data?.params)[Number(c.sourceHandle.slice(3))] : undefined;
+    setEdges((es) => addEdge({ ...c, label: opt || (c.sourceHandle ? BRANCH_LABEL[c.sourceHandle] : undefined) }, es));
+  }, [nodes, setEdges]);
   const selected = useMemo(() => nodes.find((n) => n.id === sel), [nodes, sel]);
-  const add = (type) => {
+  const add = (type, preset) => {
     const id = `n${Date.now().toString(36)}`;
     const maxY = Math.max(0, ...nodes.map((n) => n.position.y));
-    setNodes((ns) => [...ns, { id, type: "block", position: { x: 250, y: maxY + 140 }, data: { type, label: BLOCK[type].label, params: type === "delay" ? { seconds: 5 } : {} } }]);
+    const label = preset?.type === "form" ? "Incoming Form" : BLOCK[type].label;
+    setNodes((ns) => [...ns, { id, type: "block", position: { x: 250, y: maxY + 140 }, data: { type, label, params: type === "delay" ? { seconds: 5 } : { ...(preset || {}) } } }]);
     setSel(id);
   };
   const update = (patch) => setNodes((ns) => ns.map((n) => (n.id === sel ? { ...n, data: { ...n.data, ...patch } } : n)));
