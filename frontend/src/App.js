@@ -12,11 +12,13 @@ import Devices from "@/pages/Devices";
 import DeviceDetail from "@/pages/DeviceDetail";
 import Tokens from "@/pages/Tokens";
 import Webhooks from "@/pages/Webhooks";
-import Workflows from "@/pages/Workflows";
+import Workflows from "@/pages/AIFlow";
 import AISettings from "@/pages/AISettings";
 import Inbox from "@/pages/Inbox";
 import Logs from "@/pages/Logs";
 import Users from "@/pages/Users";
+import CalendarPage from "@/pages/Calendar";
+import Ratecard from "@/pages/Ratecard";
 
 const AdminOnly = ({ children }) => (isAdmin(useMember()) ? children : <Navigate to="/inbox" replace />);
 
@@ -38,6 +40,8 @@ function RoleRoutes() {
         <Route path="/ai-settings" element={<AdminOnly><AISettings /></AdminOnly>} />
         <Route path="/logs" element={<AdminOnly><Logs /></AdminOnly>} />
         <Route path="/users" element={<AdminOnly><Users /></AdminOnly>} />
+        <Route path="/calendar" element={<AdminOnly><CalendarPage /></AdminOnly>} />
+        <Route path="/ratecard" element={<AdminOnly><Ratecard /></AdminOnly>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Layout>
@@ -55,6 +59,7 @@ function Protected() {
 
 function App() {
   return (
+    <div className="dark-app min-h-screen bg-[#0A0F1C]">
     <BrowserRouter>
       <ClerkAuthProvider>
         <Routes>
@@ -62,9 +67,10 @@ function App() {
           <Route path="/sign-up/*" element={<AuthShell><SignUp routing="path" path="/sign-up" signInUrl="/sign-in" /></AuthShell>} />
           <Route path="/*" element={<Protected />} />
         </Routes>
-        <Toaster position="top-right" richColors />
+        <Toaster position="top-right" richColors theme="dark" />
       </ClerkAuthProvider>
     </BrowserRouter>
+    </div>
   );
 }
 

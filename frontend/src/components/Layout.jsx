@@ -1,17 +1,24 @@
 import { useState } from "react";
 import { NavLink } from "react-router-dom";
 import { UserButton } from "@clerk/react";
-import { Bot, FileText, Gauge, KeyRound, Inbox, Menu, Radio, Smartphone, Users, Webhook, Workflow, X } from "lucide-react";
+import { Bot, CalendarDays, FileText, Gauge, KeyRound, Inbox, Menu, Radio, Smartphone, Tag, Users, Webhook, Workflow, X } from "lucide-react";
 import { useMember, isAdmin } from "@/components/MemberProvider";
 
 const ADMIN_NAV = [
+  { section: "Operasional" },
   { to: "/dashboard", label: "Dashboard", icon: Gauge },
   { to: "/devices", label: "Devices", icon: Smartphone },
   { to: "/inbox", label: "Inbox", icon: Inbox },
-  { to: "/workflows", label: "Workflows", icon: Workflow },
+  { section: "Bisnis" },
+  { to: "/calendar", label: "Calendar", icon: CalendarDays },
+  { to: "/ratecard", label: "Ratecard", icon: Tag },
+  { section: "Otomasi" },
+  { to: "/workflows", label: "AI Flow", icon: Workflow },
+  { to: "/ai-settings", label: "AI Settings", icon: Bot },
+  { section: "Integrasi" },
   { to: "/webhooks", label: "Webhooks", icon: Webhook },
   { to: "/tokens", label: "Tokens & API", icon: KeyRound },
-  { to: "/ai-settings", label: "AI Settings", icon: Bot },
+  { section: "Sistem" },
   { to: "/logs", label: "Logs", icon: FileText },
   { to: "/users", label: "Pengguna", icon: Users },
 ];
@@ -21,16 +28,18 @@ function Nav({ onNavigate }) {
   const member = useMember();
   const items = isAdmin(member) ? ADMIN_NAV : AGENT_NAV;
   return (
-    <nav className="flex-1 space-y-0.5 px-3">
-      {items.map(({ to, label, icon: Icon }) => (
+    <nav className="flex-1 space-y-0.5 overflow-y-auto px-3">
+      {items.map(({ to, label, icon: Icon, section }) => section ? (
+        <div key={section} className="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-widest text-slate-500">{section}</div>
+      ) : (
         <NavLink
           key={to}
           to={to}
           onClick={onNavigate}
           data-testid={`nav-${to.slice(1)}`}
           className={({ isActive }) =>
-            `flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors ${
-              isActive ? "bg-[#E6F4F0] font-semibold text-[#084C3B]" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            `flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm transition-colors ${
+              isActive ? "bg-[#E6F4F0] font-semibold text-[#084C3B] shadow-[0_8px_24px_-10px_rgba(245,165,36,.7)]" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             }`}
         >
           <Icon size={16} /> {label}
@@ -43,10 +52,10 @@ function Nav({ onNavigate }) {
 function Sidebar({ onNavigate }) {
   const member = useMember();
   return (
-    <div className="flex h-full flex-col bg-white">
-      <div className="flex items-center gap-2 px-5 py-5 text-[15px] font-semibold">
-        <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[#0D7A5F] text-white"><Radio size={14} /></span>
-        KoneksiWA
+    <div className="flex h-full flex-col bg-[#0C1322]">
+      <div className="font-display flex items-center gap-2 px-5 py-5 text-2xl tracking-wide">
+        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0D7A5F]"><Radio size={14} /></span>
+        KONEKSI<span className="text-[#F5A524]">WA</span>
       </div>
       <Nav onNavigate={onNavigate} />
       <div className="flex items-center gap-3 border-t border-slate-200 px-4 py-4" data-testid="sidebar-user">
@@ -63,7 +72,7 @@ function Sidebar({ onNavigate }) {
 export function Layout({ children }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="min-h-screen bg-[#F8FAFC]">
+    <div className="min-h-screen bg-[#0A0F1C]">
       <aside className="fixed inset-y-0 left-0 hidden w-60 border-r border-slate-200 lg:block"><Sidebar /></aside>
       {open && (
         <div className="fixed inset-0 z-40 lg:hidden">
@@ -71,7 +80,7 @@ export function Layout({ children }) {
           <aside className="absolute inset-y-0 left-0 w-64 border-r border-slate-200"><Sidebar onNavigate={() => setOpen(false)} /></aside>
         </div>
       )}
-      <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3 lg:hidden">
+      <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-slate-200 bg-[#0C1322] px-4 py-3 lg:hidden">
         <button data-testid="mobile-menu-btn" onClick={() => setOpen(!open)} className="rounded-md p-1.5 hover:bg-slate-100">
           {open ? <X size={18} /> : <Menu size={18} />}
         </button>

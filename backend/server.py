@@ -19,6 +19,7 @@ import engine  # noqa: F401  (registers WA handlers)
 import routes_admin
 import routes_inbox
 import routes_api
+import routes_google
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
@@ -63,6 +64,7 @@ app.include_router(clerk_router)
 app.include_router(routes_admin.router)
 app.include_router(routes_inbox.router)
 app.include_router(routes_api.router)
+app.include_router(routes_google.router)
 
 
 @app.get("/api/")

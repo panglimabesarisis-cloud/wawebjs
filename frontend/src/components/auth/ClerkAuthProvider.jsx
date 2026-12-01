@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ClerkProvider } from "@clerk/react";
+import { dark } from "@clerk/ui/themes";
 
 const appearance = {
+  theme: dark,
+  captcha: { theme: "dark" },
   variables: {
-    colorPrimary: "#0D7A5F",
-    colorPrimaryForeground: "#ffffff",
-    colorForeground: "#0F172A",
+    colorPrimary: "#F5A524",
+    colorPrimaryForeground: "#1A1206",
+    colorBackground: "#111A2C",
     fontFamily: "'Plus Jakarta Sans', sans-serif",
     borderRadius: "8px",
   },

@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Bebas+Neue&display=swap");
 
 @tailwind base;
 @tailwind components;
@@ -8,9 +8,11 @@ body {
     margin: 0;
     font-family: "Plus Jakarta Sans", sans-serif;
     -webkit-font-smoothing: antialiased;
-    background: #F8FAFC;
-    color: #0F172A;
+    background: #0A0F1C;
+    color: #E5E7EB;
 }
+
+.font-display { font-family: "Bebas Neue", sans-serif; letter-spacing: .01em; }
 
 code, .font-mono {
     font-family: "JetBrains Mono", monospace;
@@ -20,26 +22,26 @@ code, .font-mono {
 
 @layer base {
     :root {
-        --background: 210 40% 98%;
-        --foreground: 222 47% 11%;
-        --card: 0 0% 100%;
-        --card-foreground: 222 47% 11%;
-        --popover: 0 0% 100%;
-        --popover-foreground: 222 47% 11%;
-        --primary: 164 81% 26%;
-        --primary-foreground: 0 0% 100%;
-        --secondary: 210 40% 96%;
-        --secondary-foreground: 222 47% 11%;
-        --muted: 210 40% 96%;
-        --muted-foreground: 215 19% 35%;
-        --accent: 162 41% 93%;
-        --accent-foreground: 164 81% 17%;
-        --destructive: 0 74% 42%;
+        --background: 224 47% 7%;
+        --foreground: 220 14% 91%;
+        --card: 222 40% 11%;
+        --card-foreground: 220 14% 91%;
+        --popover: 222 40% 11%;
+        --popover-foreground: 220 14% 91%;
+        --primary: 38 91% 55%;
+        --primary-foreground: 30 60% 8%;
+        --secondary: 222 33% 15%;
+        --secondary-foreground: 220 14% 91%;
+        --muted: 222 33% 15%;
+        --muted-foreground: 218 13% 60%;
+        --accent: 222 33% 17%;
+        --accent-foreground: 38 91% 62%;
+        --destructive: 0 72% 58%;
         --destructive-foreground: 0 0% 100%;
-        --border: 214 32% 91%;
-        --input: 214 32% 91%;
-        --ring: 164 81% 26%;
-        --radius: 0.5rem;
+        --border: 222 30% 19%;
+        --input: 222 30% 21%;
+        --ring: 38 91% 55%;
+        --radius: 0.75rem;
     }
 }
 
@@ -59,3 +61,45 @@ code, .font-mono {
     to { opacity: 1; transform: translateY(0); }
 }
 .fade-up { animation: fade-up .35s ease-out both; }
+
+/* Dark navy + amber theme: remaps the light utility classes used across pages */
+.dark-app .bg-white { background-color: #111A2C; }
+.dark-app .bg-\[\#F8FAFC\], .dark-app .bg-\[\#F4F6F8\] { background-color: #0C1322; }
+.dark-app .bg-slate-50, .dark-app .bg-slate-50\/60 { background-color: #0E1627; }
+.dark-app .bg-slate-100 { background-color: #1A2438; }
+.dark-app .bg-slate-200 { background-color: #243049; }
+.dark-app .bg-slate-900 { background-color: #060A14; }
+.dark-app .hover\:bg-slate-50:hover, .dark-app .hover\:bg-slate-100:hover { background-color: #18223A; }
+.dark-app .hover\:bg-slate-200:hover { background-color: #26324D; }
+.dark-app .border-slate-100 { border-color: #18223A; }
+.dark-app .border-slate-200, .dark-app .border-slate-300 { border-color: #1F2A40; }
+.dark-app .divide-slate-100 > * + * { border-color: #18223A; }
+.dark-app .text-slate-900, .dark-app .text-slate-800 { color: #F3F4F6; }
+.dark-app .text-slate-700, .dark-app .text-slate-600 { color: #C2C9D6; }
+.dark-app .text-slate-500 { color: #8B95A7; }
+.dark-app .text-slate-400 { color: #6B7588; }
+.dark-app .hover\:text-slate-900:hover, .dark-app .hover\:text-slate-800:hover { color: #fff; }
+.dark-app .bg-\[\#0D7A5F\] { background: linear-gradient(135deg, #F7B53B, #E8902A); color: #1A1206; }
+.dark-app .text-\[\#0D7A5F\] { color: #F5A524; }
+.dark-app .border-l-\[\#0D7A5F\] { border-left-color: #F5A524; }
+.dark-app .bg-\[\#E6F4F0\] { background: linear-gradient(135deg, #F7B53B, #E8902A); }
+.dark-app .text-\[\#084C3B\] { color: #1A1206; }
+.dark-app .bg-\[\#DCF3EA\] { background-color: #3A2E17; color: #F8EBD0; border: 1px solid #5B4521; }
+.dark-app .bg-\[\#F3FAF7\] { background-color: #1E1A14; }
+.dark-app .bg-emerald-50 { background-color: rgba(16,185,129,.12); }
+.dark-app .text-emerald-800, .dark-app .text-emerald-700 { color: #6EE7B7; }
+.dark-app .border-emerald-200 { border-color: rgba(16,185,129,.3); }
+.dark-app .bg-red-50 { background-color: rgba(239,68,68,.12); }
+.dark-app .text-red-800, .dark-app .text-red-700, .dark-app .text-red-900 { color: #FCA5A5; }
+.dark-app .border-red-200 { border-color: rgba(239,68,68,.3); }
+.dark-app .hover\:bg-red-50:hover { background-color: rgba(239,68,68,.15); }
+.dark-app .bg-amber-50, .dark-app .bg-amber-100 { background-color: rgba(245,165,36,.14); }
+.dark-app .text-amber-800, .dark-app .text-amber-900, .dark-app .text-amber-700 { color: #FCD34D; }
+.dark-app .border-amber-200 { border-color: rgba(245,165,36,.35); }
+.dark-app .bg-blue-50, .dark-app .bg-sky-50, .dark-app .bg-cyan-50 { background-color: rgba(56,189,248,.12); }
+.dark-app .text-blue-800, .dark-app .text-sky-700, .dark-app .text-cyan-800 { color: #7DD3FC; }
+.dark-app .border-blue-200, .dark-app .border-cyan-200 { border-color: rgba(56,189,248,.3); }
+.dark-app .bg-red-700 { background-color: #EF4444; }
+.dark-app .btn-amber, .dark-app button.bg-primary { background: linear-gradient(135deg, #F7B53B, #E8902A); color: #1A1206; box-shadow: 0 6px 20px -8px rgba(245,165,36,.6); }
+.dark-app .react-flow__attribution { display: none; }
+::selection { background: rgba(245,165,36,.35); }

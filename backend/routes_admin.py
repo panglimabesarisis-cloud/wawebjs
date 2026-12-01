@@ -312,7 +312,7 @@ async def retry_delivery(delivery_id: str, member: dict = Depends(require_admin)
 
 # ---------- Workflows ----------
 StepType = Literal["send_text", "send_image", "send_document", "set_tag", "delay", "call_webhook", "ai_reply",
-                   "assign_agent", "handoff", "stop"]
+                   "assign_agent", "handoff", "stop", "send_ratecard", "create_event"]
 
 
 class Step(BaseModel):
@@ -345,6 +345,8 @@ class WorkflowIn(BaseModel):
     trigger: Trigger
     conditions: list[Condition] = []
     steps: list[Step] = Field(default=[], max_length=25)
+    nodes: list[dict] = Field(default=[], max_length=60)
+    edges: list[dict] = Field(default=[], max_length=120)
 
 
 @router.get("/workflows")

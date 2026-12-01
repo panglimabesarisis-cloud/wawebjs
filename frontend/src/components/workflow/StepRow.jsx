@@ -21,7 +21,7 @@ function Field({ label, children }) {
   return <div><label className="text-xs text-slate-600">{label}</label><div className="mt-1">{children}</div></div>;
 }
 
-function Params({ step, set, agents, idx }) {
+export function Params({ step, set, agents, idx }) {
   const p = step.params || {};
   const up = (k, v) => set({ ...step, params: { ...p, [k]: v } });
   const tid = (k) => `step-${idx}-${k}`;

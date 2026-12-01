@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import engine
-from core import db, log_event, now_iso, require_staff, IN_ENV, effective_role
+from core import db, log_event, now_iso, require_staff, require_admin, IN_ENV, effective_role
 
 router = APIRouter(prefix="/api/inbox")
 P = {"_id": 0}
@@ -31,9 +31,13 @@ async def agents(_: dict = Depends(require_staff)):
 
 
 @router.get("/conversations")
-async def list_conversations(filter: str = "all", device_id: str | None = None, q: str | None = None,
+async def list_conversations(filter: str = "all", mode: str = "all", device_id: str | None = None, q: str | None = None,
                              limit: int = Query(100, le=300), member: dict = Depends(require_staff)):
     parts = [scope(member)]
+    if mode == "ai":
+        parts.append({"handoff": {"$ne": True}})
+    elif mode == "you":
+        parts.append({"handoff": True})
     if filter == "mine":
         parts.append({"assigned_agent_id": member["user_id"]})
     elif filter == "handoff":
@@ -127,6 +131,18 @@ async def automation(conv_id: str, body: PauseIn, member: dict = Depends(require
 
 class TagsIn(BaseModel):
     tags: list[str] = Field(default=[], max_length=30)
+
+
+class DeleteIn(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+
+
+@router.post("/conversations/delete")
+async def delete_conversations(body: DeleteIn, member: dict = Depends(require_admin)):
+    await db.messages.delete_many({"conversation_id": {"$in": body.ids}})
+    r = await db.conversations.delete_many({"id": {"$in": body.ids}})
+    await log_event("audit", f"{member.get('name')}: hapus {r.deleted_count} percakapan", "info")
+    return {"deleted": r.deleted_count}
 
 
 @router.put("/conversations/{conv_id}/tags")

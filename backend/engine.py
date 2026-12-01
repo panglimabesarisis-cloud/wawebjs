@@ -3,11 +3,14 @@ import hashlib
 import hmac
 import json
 import os
-from datetime import datetime, timedelta, timezone
+import re
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
 from pymongo.errors import DuplicateKeyError
+
+import google_api as gapi
 
 from core import db, log, log_event, new_id, now_iso
 from wa_manager import manager, DeviceNotConnected
@@ -271,17 +274,69 @@ async def _handoff_active(conv_id: str) -> bool:
     return bool(c and (c.get("handoff") or c.get("automation_paused")))
 
 
+MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "mei": 5, "may": 5, "jun": 6, "jul": 7, "agu": 8, "agt": 8, "aug": 8,
+          "sep": 9, "okt": 10, "oct": 10, "nov": 11, "des": 12, "dec": 12}
+
+
+def parse_date(text: str | None):
+    t = (text or "").lower()
+    today = datetime.now(ZoneInfo("Asia/Jakarta")).date()
+    try:
+        if m := re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", t):
+            return date(int(m[1]), int(m[2]), int(m[3]))
+        if m := re.search(r"\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\b", t):
+            y = int(m[3]) if m[3] else today.year
+            return date(y + 2000 if y < 100 else y, int(m[2]), int(m[1]))
+        if m := re.search(r"\b(\d{1,2})\s+([a-z]{3})[a-z]*\.?(?:\s+(\d{4}))?", t):
+            if m[2] in MONTHS:
+                d = date(int(m[3]) if m[3] else today.year, MONTHS[m[2]], int(m[1]))
+                return d if m[3] or d >= today else date(d.year + 1, d.month, d.day)
+    except ValueError:
+        return None
+    return None
+
+
+def _graph(wf: dict):
+    nodes = {n["id"]: n for n in wf.get("nodes") or []}
+    if nodes:
+        edges = wf.get("edges") or []
+        trig = next((n for n in nodes.values() if (n.get("data") or {}).get("type") == "trigger"), None)
+        return nodes, edges, _next(edges, trig["id"], None) if trig else None
+    steps = wf.get("steps") or []
+    nodes = {f"s{i}": {"id": f"s{i}", "data": {"type": s["type"], "params": s.get("params") or {}}} for i, s in enumerate(steps)}
+    edges = [{"source": f"s{i}", "target": f"s{i + 1}"} for i in range(len(steps) - 1)]
+    return nodes, edges, "s0" if steps else None
+
+
+def _next(edges: list, src: str, branch: str | None):
+    for e in edges:
+        if e.get("source") == src and (branch is None or (e.get("sourceHandle") or "yes") == branch):
+            return e.get("target")
+    return None
+
+
 async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
     run = {"id": new_id(), "workflow_id": wf["id"], "workflow_name": wf["name"], "conversation_id": conv["id"],
            "device_id": conv["device_id"], "message_id": incoming.get("id"), "status": "running", "steps": [],
            "error": None, "started_at": now_iso(), "finished_at": None}
     await db.workflow_runs.insert_one(run)
     status, error = "completed", None
-    for i, step in enumerate((wf.get("steps") or [])[:MAX_STEPS]):
-        t, p = step.get("type"), step.get("params") or {}
-        entry = {"index": i, "type": t, "status": "ok", "detail": None, "at": now_iso()}
+    nodes, edges, cur = _graph(wf)
+    ctx: dict = {}
+    i = -1
+    while cur:
+        i += 1
+        if i >= MAX_STEPS:
+            status, error = "failed", f"Melebihi {MAX_STEPS} langkah (loop protection)"
+            break
+        node = nodes.get(cur)
+        if not node:
+            break
+        t, p = (node.get("data") or {}).get("type"), (node.get("data") or {}).get("params") or {}
+        entry = {"index": i, "node_id": cur, "type": t, "status": "ok", "detail": None, "at": now_iso()}
+        branch = None
         try:
-            if t in ("send_text", "send_image", "send_document", "ai_reply") and await _handoff_active(conv["id"]):
+            if t in ("send_text", "send_image", "send_document", "ai_reply", "send_ratecard") and await _handoff_active(conv["id"]):
                 entry.update(status="stopped", detail="Handoff aktif, automation dihentikan")
                 status = "stopped"
                 await _push_step(run["id"], entry)
@@ -326,6 +381,32 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
                 await _push_step(run["id"], entry)
                 status = "stopped"
                 break
+            elif t == "condition":
+                branch = "yes" if check_condition(p, contact, incoming) else "no"
+                entry["detail"] = branch
+            elif t == "check_calendar":
+                d = parse_date(incoming.get("text"))
+                if not d:
+                    branch, entry["detail"] = "no", "tanggal tidak ditemukan di pesan"
+                else:
+                    ctx["date"] = d
+                    free = await gapi.is_day_free(d)
+                    branch, entry["detail"] = ("yes" if free else "no"), f"{d.isoformat()} {'kosong' if free else 'terisi'}"
+            elif t == "create_event":
+                d = ctx.get("date") or parse_date(incoming.get("text"))
+                if not d:
+                    raise RuntimeError("Tanggal acara tidak ditemukan di pesan")
+                ev = await gapi.create_event({"summary": render(p.get("title") or "Booking {{name}}", contact, incoming),
+                                              "description": f"WhatsApp +{contact.get('phone')}: {incoming.get('text')}",
+                                              "start": d.isoformat(), "all_day": True})
+                entry["detail"] = f"{d.isoformat()} {ev.get('id', '')}"
+            elif t == "send_ratecard":
+                if not p.get("spreadsheet_id"):
+                    raise RuntimeError("File ratecard belum dipilih")
+                text = await gapi.ratecard_text(p["spreadsheet_id"], p.get("tab"), render(p.get("intro"), contact, incoming))
+                m = await send_and_store(conv, "text", "workflow", text)
+                if m["status"] == "failed":
+                    raise RuntimeError(m["error"])
             elif t == "stop":
                 await _push_step(run["id"], entry)
                 status = "stopped"
@@ -333,6 +414,7 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
             else:
                 raise RuntimeError(f"Step tidak dikenal: {t}")
             await _push_step(run["id"], entry)
+            cur = _next(edges, cur, branch)
         except Exception as exc:
             entry.update(status="failed", detail=str(exc)[:300])
             await _push_step(run["id"], entry)
