@@ -14,7 +14,7 @@ from wa_manager import manager, DeviceNotConnected
 
 MAX_STEPS = 25
 LOOP_WINDOW_SEC = 60
-LOOP_MAX_RUNS = 5
+LOOP_MAX_RUNS = 10
 AI_MODEL = ("openai", "gpt-6-luna")
 
 DEFAULT_AI = {
@@ -233,17 +233,17 @@ async def run_automation(conv_id: str, incoming: dict):
             await log_event("workflow", "Automation dilewati: handoff/pause aktif", "info", conv["device_id"], {"conversation_id": conv_id})
             return
         since = (datetime.now(timezone.utc) - timedelta(seconds=LOOP_WINDOW_SEC)).isoformat()
-        recent = await db.workflow_runs.count_documents({"conversation_id": conv_id, "started_at": {"$gte": since}})
-        if recent >= LOOP_MAX_RUNS:
-            await log_event("workflow", f"Loop protection: >{LOOP_MAX_RUNS} run dalam {LOOP_WINDOW_SEC}s, automation ditahan", "warn",
-                            conv["device_id"], {"conversation_id": conv_id})
-            return
         contact = await db.contacts.find_one({"id": conv["contact_id"]}, {"_id": 0}) or {}
         flows = await db.workflow_definitions.find({"active": True}, {"_id": 0}).sort("priority", 1).to_list(200)
         for wf in flows:
             if wf.get("device_ids") and conv["device_id"] not in wf["device_ids"]:
                 continue
             if trigger_match(wf, incoming) and all(check_condition(c, contact, incoming) for c in wf.get("conditions", [])):
+                recent = await db.workflow_runs.count_documents({"conversation_id": conv_id, "workflow_id": wf["id"], "started_at": {"$gte": since}})
+                if recent >= LOOP_MAX_RUNS:
+                    await log_event("workflow", f"Loop protection: workflow '{wf['name']}' >{LOOP_MAX_RUNS} run dalam {LOOP_WINDOW_SEC}s, ditahan", "warn",
+                                    conv["device_id"], {"conversation_id": conv_id})
+                    return
                 await execute_workflow(wf, conv, contact, incoming)
                 return
         ai = await get_ai_settings()
@@ -387,6 +387,9 @@ async def ai_reply(conv: dict, incoming: dict, ai: dict, force: bool = False) ->
         reply = (await asyncio.wait_for(collect(), timeout=60)).strip()[:max_chars]
     except Exception as exc:
         await log_event("error", f"AI reply gagal: {exc}", "error", conv["device_id"], {"conversation_id": conv["id"]})
+    if ai["pause_on_handoff"] and await _handoff_active(conv["id"]):
+        await log_event("workflow", "AI reply dibatalkan: handoff aktif saat AI memproses", "info", conv["device_id"], {"conversation_id": conv["id"]})
+        return False
     if not reply:
         if ai.get("fallback_text"):
             await send_and_store(conv, "text", "ai", ai["fallback_text"])

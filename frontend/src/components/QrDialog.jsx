@@ -12,6 +12,7 @@ export function QrDialog({ device, open, onOpenChange, onDone }) {
   const [info, setInfo] = useState(null);
 
   useEffect(() => {
+    setInfo(null);
     if (!open || !device) return undefined;
     let stop = false;
     const tick = async () => {
@@ -24,7 +25,7 @@ export function QrDialog({ device, open, onOpenChange, onDone }) {
     tick();
     const id = setInterval(tick, 2000);
     return () => { stop = true; clearInterval(id); };
-  }, [open, device, api, onDone]);
+  }, [open, device?.id, api, onDone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const restart = async () => {
     try { await api.post(`/devices/${device.id}/reconnect?fresh=true`); setInfo(null); }
