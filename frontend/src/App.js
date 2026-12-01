@@ -1,56 +1,70 @@
-import { useEffect } from "react";
 import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import axios from "axios";
-import { HOME } from "@/constants/testIds";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { Show, SignIn, SignUp } from "@clerk/react";
+import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
+import { MemberProvider, useMember, isAdmin } from "@/components/MemberProvider";
+import { Layout } from "@/components/Layout";
+import { Toaster } from "@/components/ui/sonner";
+import { AuthShell } from "@/pages/AuthShell";
+import Pending from "@/pages/Pending";
+import Dashboard from "@/pages/Dashboard";
+import Devices from "@/pages/Devices";
+import DeviceDetail from "@/pages/DeviceDetail";
+import Tokens from "@/pages/Tokens";
+import Webhooks from "@/pages/Webhooks";
+import Workflows from "@/pages/Workflows";
+import AISettings from "@/pages/AISettings";
+import Inbox from "@/pages/Inbox";
+import Logs from "@/pages/Logs";
+import Users from "@/pages/Users";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
+const AdminOnly = ({ children }) => (isAdmin(useMember()) ? children : <Navigate to="/inbox" replace />);
 
-const Home = () => {
-  const helloWorldApi = async () => {
-    try {
-      const response = await axios.get(`${API}/`);
-      console.log(response.data.message);
-    } catch (e) {
-      console.error(e, `errored out requesting / api`);
-    }
-  };
-
-  useEffect(() => {
-    helloWorldApi();
-  }, []);
-
+function RoleRoutes() {
+  const member = useMember();
+  if (member.role === "pending") return <Pending />;
+  const admin = isAdmin(member);
   return (
-    // The marker attribute below lets the platform probe detect the stock splash — remove it with this page
-    <div data-emergent-splash>
-      <header className="App-header">
-        <a
-          data-testid={HOME.emergentLink}
-          className="App-link"
-          href="https://emergent.sh"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img src="https://avatars.githubusercontent.com/in/1201222?s=120&u=2686cf91179bbafbc7a71bfbc43004cf9ae1acea&v=4" />
-        </a>
-        <p className="mt-5">Building something incredible ~!</p>
-      </header>
-    </div>
+    <Layout>
+      <Routes>
+        <Route path="/" element={<Navigate to={admin ? "/dashboard" : "/inbox"} replace />} />
+        <Route path="/inbox" element={<Inbox />} />
+        <Route path="/dashboard" element={<AdminOnly><Dashboard /></AdminOnly>} />
+        <Route path="/devices" element={<AdminOnly><Devices /></AdminOnly>} />
+        <Route path="/devices/:id" element={<AdminOnly><DeviceDetail /></AdminOnly>} />
+        <Route path="/tokens" element={<AdminOnly><Tokens /></AdminOnly>} />
+        <Route path="/webhooks" element={<AdminOnly><Webhooks /></AdminOnly>} />
+        <Route path="/workflows" element={<AdminOnly><Workflows /></AdminOnly>} />
+        <Route path="/ai-settings" element={<AdminOnly><AISettings /></AdminOnly>} />
+        <Route path="/logs" element={<AdminOnly><Logs /></AdminOnly>} />
+        <Route path="/users" element={<AdminOnly><Users /></AdminOnly>} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Layout>
   );
-};
+}
+
+function Protected() {
+  return (
+    <>
+      <Show when="signed-in"><MemberProvider><RoleRoutes /></MemberProvider></Show>
+      <Show when="signed-out"><Navigate to="/sign-in" replace /></Show>
+    </>
+  );
+}
 
 function App() {
   return (
-    <div className="App">
-      <BrowserRouter>
+    <BrowserRouter>
+      <ClerkAuthProvider>
         <Routes>
-          <Route path="/" element={<Home />}>
-            <Route index element={<Home />} />
-          </Route>
+          <Route path="/sign-in/*" element={<AuthShell><SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" withSignUp /></AuthShell>} />
+          <Route path="/sign-up/*" element={<AuthShell><SignUp routing="path" path="/sign-up" signInUrl="/sign-in" /></AuthShell>} />
+          <Route path="/*" element={<Protected />} />
         </Routes>
-      </BrowserRouter>
-    </div>
+        <Toaster position="top-right" richColors />
+      </ClerkAuthProvider>
+    </BrowserRouter>
   );
 }
 

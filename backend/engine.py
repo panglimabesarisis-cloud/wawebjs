@@ -1,0 +1,402 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import httpx
+from pymongo.errors import DuplicateKeyError
+
+from core import db, log, log_event, new_id, now_iso
+from wa_manager import manager, DeviceNotConnected
+
+MAX_STEPS = 25
+LOOP_WINDOW_SEC = 60
+LOOP_MAX_RUNS = 5
+AI_MODEL = ("openai", "gpt-6-luna")
+
+DEFAULT_AI = {
+    "id": "global", "enabled": False, "mode": "keyword", "keywords": [],
+    "prompt_template": "Kamu adalah asisten customer service yang ramah dan singkat. Jawab dalam Bahasa Indonesia.",
+    "context_limit": 10, "max_output_chars": 500, "pause_on_handoff": True,
+    "fallback_text": "Maaf, saat ini kami belum bisa menjawab. Agen kami akan segera membantu.",
+}
+
+
+async def get_ai_settings() -> dict:
+    doc = await db.ai_settings.find_one({"id": "global"}, {"_id": 0})
+    return {**DEFAULT_AI, **(doc or {})}
+
+
+# ---------- Webhooks ----------
+def sign(secret: str, ts: str, body: str) -> str:
+    return "sha256=" + hmac.new(secret.encode(), f"{ts}.{body}".encode(), hashlib.sha256).hexdigest()
+
+
+async def emit_event(event: str, data: dict, event_id: str, device_id: str | None = None):
+    hooks = await db.webhook_configs.find({"active": True, "events": event}, {"_id": 0}).to_list(100)
+    for h in hooks:
+        if h.get("device_ids") and device_id not in h["device_ids"]:
+            continue
+        payload = {"event": event, "event_id": event_id, "device_id": device_id, "timestamp": now_iso(), "data": data}
+        delivery = {"id": new_id(), "webhook_id": h["id"], "webhook_name": h["name"], "url": h["url"], "event": event,
+                    "event_id": event_id, "payload": payload, "status": "pending", "attempts": 0,
+                    "response_code": None, "error": None, "created_at": now_iso(), "updated_at": now_iso()}
+        try:
+            await db.webhook_deliveries.insert_one(delivery)
+        except DuplicateKeyError:
+            continue
+        asyncio.create_task(deliver(delivery["id"]))
+
+
+async def deliver(delivery_id: str, max_attempts: int = 3):
+    backoff = [0, 5, 20]
+    for attempt in range(max_attempts):
+        d = await db.webhook_deliveries.find_one({"id": delivery_id}, {"_id": 0})
+        hook = await db.webhook_configs.find_one({"id": d["webhook_id"]}, {"_id": 0}) if d else None
+        if not d or not hook:
+            return
+        if backoff[min(attempt, 2)]:
+            await asyncio.sleep(backoff[min(attempt, 2)])
+        body = json.dumps(d["payload"], default=str)
+        ts = str(int(datetime.now(timezone.utc).timestamp()))
+        headers = {"Content-Type": "application/json", "X-WAC-Event": d["event"], "X-WAC-Event-Id": d["event_id"],
+                   "X-WAC-Timestamp": ts, "X-WAC-Signature": sign(hook["secret"], ts, body)}
+        code, err = None, None
+        try:
+            async with httpx.AsyncClient(timeout=10) as hc:
+                r = await hc.post(hook["url"], content=body, headers=headers)
+            code = r.status_code
+            if r.status_code >= 300:
+                err = f"HTTP {r.status_code}: {r.text[:200]}"
+        except Exception as exc:
+            err = str(exc)[:300] or exc.__class__.__name__
+        ok = err is None
+        await db.webhook_deliveries.update_one({"id": delivery_id}, {
+            "$set": {"status": "success" if ok else ("failed" if attempt == max_attempts - 1 else "retrying"),
+                     "response_code": code, "error": err, "updated_at": now_iso()}, "$inc": {"attempts": 1}})
+        if ok:
+            return
+    await log_event("webhook", f"Webhook '{d['webhook_name']}' gagal setelah {max_attempts} percobaan: {err}", "error",
+                    d["payload"].get("device_id"), {"delivery_id": delivery_id})
+    await log_event("error", f"Webhook gagal: {d['webhook_name']} ({err})", "error", d["payload"].get("device_id"))
+
+
+async def on_device_status(device_id: str, status: str, previous: str | None, error: str | None):
+    dev = await db.devices.find_one({"id": device_id}, {"_id": 0, "name": 1, "phone": 1})
+    await emit_event("device.status", {"status": status, "previous": previous, "error": error,
+                                       "device_name": (dev or {}).get("name"), "phone": (dev or {}).get("phone")},
+                     f"dev:{device_id}:{status}:{now_iso()}", device_id)
+
+
+# ---------- Messages ----------
+def _extract(ev) -> tuple[str, str]:
+    m = ev.Message
+    try:
+        if m.conversation:
+            return "text", m.conversation
+        if m.HasField("extendedTextMessage"):
+            return "text", m.extendedTextMessage.text
+        if m.HasField("imageMessage"):
+            return "image", m.imageMessage.caption
+        if m.HasField("documentMessage"):
+            return "document", m.documentMessage.caption or m.documentMessage.fileName
+        if m.HasField("buttonsResponseMessage"):
+            return "text", m.buttonsResponseMessage.selectedDisplayText
+        if m.HasField("listResponseMessage"):
+            return "text", m.listResponseMessage.title
+    except Exception:
+        pass
+    return "other", ""
+
+
+async def on_wa_message(device_id: str, ev):
+    src = ev.Info.MessageSource
+    if src.IsFromMe or src.IsGroup or src.Chat.Server in ("broadcast", "newsletter"):
+        return
+    kind, text = _extract(ev)
+    if kind == "other" and not text:
+        return
+    await process_incoming(device_id, f"{src.Chat.User}@{src.Chat.Server}", ev.Info.ID, kind, text or "", ev.Info.Pushname or "")
+
+
+async def process_incoming(device_id: str, chat_jid: str, wa_id: str, kind: str, text: str, push_name: str = ""):
+    ts = now_iso()
+    user = chat_jid.split("@")[0]
+    contact = await db.contacts.find_one_and_update(
+        {"device_id": device_id, "jid": chat_jid},
+        {"$set": {"name": push_name or user, "updated_at": ts},
+         "$setOnInsert": {"id": new_id(), "phone": user, "tags": [], "created_at": ts}},
+        upsert=True, projection={"_id": 0}, return_document=True)
+    conv = await db.conversations.find_one_and_update(
+        {"device_id": device_id, "chat_jid": chat_jid},
+        {"$setOnInsert": {"id": new_id(), "contact_id": contact["id"], "assigned_agent_id": None, "assigned_agent_name": None,
+                          "handoff": False, "automation_paused": False, "unread": 0, "created_at": ts}},
+        upsert=True, projection={"_id": 0}, return_document=True)
+    msg = {"id": new_id(), "conversation_id": conv["id"], "device_id": device_id, "wa_id": wa_id, "direction": "in",
+           "type": kind, "text": text, "sender": "contact", "status": "received", "created_at": ts}
+    try:
+        await db.messages.insert_one(msg)
+    except DuplicateKeyError:
+        await log_event("device", f"Event duplikat diabaikan ({wa_id})", "info", device_id)
+        return None
+    msg.pop("_id", None)
+    await db.conversations.update_one({"id": conv["id"]}, {
+        "$set": {"last_message": text[:200] or f"[{kind}]", "last_message_at": ts, "contact_name": contact["name"], "phone": contact["phone"]},
+        "$inc": {"unread": 1}})
+    await emit_event("message.incoming", {
+        "message_id": msg["id"], "wa_id": wa_id, "conversation_id": conv["id"], "from": chat_jid, "phone": contact["phone"],
+        "name": contact["name"], "type": kind, "text": text}, f"msg:{device_id}:{wa_id}", device_id)
+    asyncio.create_task(run_automation(conv["id"], msg))
+    return msg
+
+
+async def send_and_store(conv: dict, kind: str, sender: str, text: str = "", url: str | None = None,
+                         filename: str | None = None, agent: dict | None = None) -> dict:
+    ts = now_iso()
+    msg = {"id": new_id(), "conversation_id": conv["id"], "device_id": conv["device_id"], "wa_id": None, "direction": "out",
+           "type": kind, "text": text, "media_url": url, "filename": filename, "sender": sender,
+           "agent_id": (agent or {}).get("user_id"), "agent_name": (agent or {}).get("name"),
+           "status": "sent", "error": None, "created_at": ts}
+    try:
+        msg["wa_id"] = await manager.send(conv["device_id"], conv["chat_jid"], kind, text=text, url=url, caption=text, filename=filename) or None
+    except Exception as exc:
+        msg["status"], msg["error"] = "failed", str(exc)[:300]
+    if not msg["wa_id"]:
+        msg["wa_id"] = f"out-{msg['id']}"
+    await db.messages.insert_one(msg)
+    msg.pop("_id", None)
+    await db.conversations.update_one({"id": conv["id"]}, {"$set": {"last_message": (text or f"[{kind}]")[:200], "last_message_at": ts}})
+    if msg["status"] == "failed":
+        await log_event("error", f"Gagal kirim {kind} ke {conv.get('phone') or conv['chat_jid']}: {msg['error']}", "error", conv["device_id"])
+    return msg
+
+
+# ---------- Workflow ----------
+def render(text: str, contact: dict, incoming: dict) -> str:
+    return (text or "").replace("{{name}}", contact.get("name") or "").replace("{{phone}}", contact.get("phone") or "") \
+        .replace("{{message}}", incoming.get("text") or "")
+
+
+def with_menu(text: str, options: list[str]) -> str:
+    opts = [o for o in (options or []) if o and o.strip()]
+    if not opts:
+        return text
+    lines = "\n".join(f"{i + 1}. {o.strip()}" for i, o in enumerate(opts))
+    return f"{text}\n\n{lines}\n\nBalas dengan angka pilihan Anda."
+
+
+def keyword_match(text: str, keywords: list[str], match: str = "contains") -> bool:
+    t = (text or "").strip().lower()
+    for k in keywords or []:
+        k = (k or "").strip().lower()
+        if not k:
+            continue
+        if (match == "exact" and t == k) or (match == "starts_with" and t.startswith(k)) or (match == "contains" and k in t):
+            return True
+    return False
+
+
+def in_business_hours(p: dict) -> bool:
+    now = datetime.now(ZoneInfo(p.get("timezone") or "Asia/Jakarta"))
+    days = p.get("days") or [1, 2, 3, 4, 5]
+    hm = now.strftime("%H:%M")
+    return now.isoweekday() in days and (p.get("start") or "08:00") <= hm < (p.get("end") or "17:00")
+
+
+def check_condition(c: dict, contact: dict, incoming: dict) -> bool:
+    t, v = c.get("type"), c.get("value") or ""
+    if t == "keyword_contains":
+        ok = keyword_match(incoming.get("text"), [x.strip() for x in v.split(",")], "contains")
+    elif t == "has_tag":
+        ok = v.strip().lower() in [x.lower() for x in contact.get("tags", [])]
+    elif t == "business_hours":
+        ok = in_business_hours(c)
+    else:
+        ok = True
+    return not ok if c.get("negate") else ok
+
+
+def trigger_match(wf: dict, incoming: dict) -> bool:
+    tr = wf.get("trigger") or {}
+    if tr.get("type") == "keyword":
+        return keyword_match(incoming.get("text"), tr.get("keywords", []), tr.get("match", "contains"))
+    return True
+
+
+async def run_automation(conv_id: str, incoming: dict):
+    try:
+        conv = await db.conversations.find_one({"id": conv_id}, {"_id": 0})
+        if conv.get("handoff") or conv.get("automation_paused"):
+            await log_event("workflow", "Automation dilewati: handoff/pause aktif", "info", conv["device_id"], {"conversation_id": conv_id})
+            return
+        since = (datetime.now(timezone.utc) - timedelta(seconds=LOOP_WINDOW_SEC)).isoformat()
+        recent = await db.workflow_runs.count_documents({"conversation_id": conv_id, "started_at": {"$gte": since}})
+        if recent >= LOOP_MAX_RUNS:
+            await log_event("workflow", f"Loop protection: >{LOOP_MAX_RUNS} run dalam {LOOP_WINDOW_SEC}s, automation ditahan", "warn",
+                            conv["device_id"], {"conversation_id": conv_id})
+            return
+        contact = await db.contacts.find_one({"id": conv["contact_id"]}, {"_id": 0}) or {}
+        flows = await db.workflow_definitions.find({"active": True}, {"_id": 0}).sort("priority", 1).to_list(200)
+        for wf in flows:
+            if wf.get("device_ids") and conv["device_id"] not in wf["device_ids"]:
+                continue
+            if trigger_match(wf, incoming) and all(check_condition(c, contact, incoming) for c in wf.get("conditions", [])):
+                await execute_workflow(wf, conv, contact, incoming)
+                return
+        ai = await get_ai_settings()
+        if ai["enabled"] and (ai["mode"] == "all" or keyword_match(incoming.get("text"), ai["keywords"])):
+            await ai_reply(conv, incoming, ai)
+    except Exception as exc:
+        await log_event("error", f"Automation error: {exc}", "error", incoming.get("device_id"))
+
+
+async def _post_signed(url: str, payload: dict, secret: str | None):
+    body = json.dumps(payload, default=str)
+    ts = str(int(datetime.now(timezone.utc).timestamp()))
+    headers = {"Content-Type": "application/json", "X-WAC-Timestamp": ts}
+    if secret:
+        headers["X-WAC-Signature"] = sign(secret, ts, body)
+    async with httpx.AsyncClient(timeout=10) as hc:
+        r = await hc.post(url, content=body, headers=headers)
+    if r.status_code >= 400:
+        raise RuntimeError(f"HTTP {r.status_code}")
+    return r.status_code
+
+
+async def _handoff_active(conv_id: str) -> bool:
+    c = await db.conversations.find_one({"id": conv_id}, {"_id": 0, "handoff": 1, "automation_paused": 1})
+    return bool(c and (c.get("handoff") or c.get("automation_paused")))
+
+
+async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
+    run = {"id": new_id(), "workflow_id": wf["id"], "workflow_name": wf["name"], "conversation_id": conv["id"],
+           "device_id": conv["device_id"], "message_id": incoming.get("id"), "status": "running", "steps": [],
+           "error": None, "started_at": now_iso(), "finished_at": None}
+    await db.workflow_runs.insert_one(run)
+    status, error = "completed", None
+    for i, step in enumerate((wf.get("steps") or [])[:MAX_STEPS]):
+        t, p = step.get("type"), step.get("params") or {}
+        entry = {"index": i, "type": t, "status": "ok", "detail": None, "at": now_iso()}
+        try:
+            if t in ("send_text", "send_image", "send_document", "ai_reply") and await _handoff_active(conv["id"]):
+                entry.update(status="stopped", detail="Handoff aktif, automation dihentikan")
+                status = "stopped"
+                await _push_step(run["id"], entry)
+                break
+            if t == "send_text":
+                m = await send_and_store(conv, "text", "workflow", with_menu(render(p.get("text"), contact, incoming), p.get("options")))
+                if m["status"] == "failed":
+                    raise RuntimeError(m["error"])
+            elif t in ("send_image", "send_document"):
+                kind = t.split("_")[1]
+                m = await send_and_store(conv, kind, "workflow", render(p.get("caption"), contact, incoming), url=p.get("url"), filename=p.get("filename"))
+                if m["status"] == "failed":
+                    raise RuntimeError(m["error"])
+            elif t == "set_tag":
+                tag = (p.get("tag") or "").strip()
+                if tag:
+                    await db.contacts.update_one({"id": contact["id"]}, {"$addToSet": {"tags": tag}})
+                    contact.setdefault("tags", []).append(tag)
+                entry["detail"] = tag
+            elif t == "delay":
+                secs = max(0, min(int(p.get("seconds") or 0), 300))
+                await asyncio.sleep(secs)
+                entry["detail"] = f"{secs}s"
+            elif t == "call_webhook":
+                entry["detail"] = await _post_signed(p.get("url"), {"event": "workflow.call", "workflow_id": wf["id"], "conversation_id": conv["id"],
+                                                                     "contact": {"phone": contact.get("phone"), "name": contact.get("name"), "tags": contact.get("tags")},
+                                                                     "message": {"text": incoming.get("text"), "type": incoming.get("type")}}, p.get("secret"))
+            elif t == "ai_reply":
+                ok = await ai_reply(conv, incoming, await get_ai_settings(), force=True)
+                entry["detail"] = "replied" if ok else "fallback/skip"
+            elif t == "assign_agent":
+                agent = await db.users.find_one({"user_id": p.get("agent_id")}, {"_id": 0})
+                if not agent:
+                    raise RuntimeError("Agent tidak ditemukan")
+                await assign(conv["id"], agent, None)
+                entry["detail"] = agent.get("name")
+            elif t == "handoff":
+                await db.conversations.update_one({"id": conv["id"]}, {"$set": {"handoff": True, "automation_paused": True, "handoff_at": now_iso()}})
+                await log_event("workflow", "Handoff ke manusia via workflow", "info", conv["device_id"], {"conversation_id": conv["id"]})
+                if p.get("text"):
+                    await send_and_store(conv, "text", "workflow", render(p["text"], contact, incoming))
+                await _push_step(run["id"], entry)
+                status = "stopped"
+                break
+            elif t == "stop":
+                await _push_step(run["id"], entry)
+                status = "stopped"
+                break
+            else:
+                raise RuntimeError(f"Step tidak dikenal: {t}")
+            await _push_step(run["id"], entry)
+        except Exception as exc:
+            entry.update(status="failed", detail=str(exc)[:300])
+            await _push_step(run["id"], entry)
+            status, error = "failed", f"Step {i + 1} ({t}): {exc}"
+            break
+    await db.workflow_runs.update_one({"id": run["id"]}, {"$set": {"status": status, "error": error, "finished_at": now_iso()}})
+    level = "error" if status == "failed" else "info"
+    await log_event("workflow", f"Workflow '{wf['name']}' {status}" + (f": {error}" if error else ""), level, conv["device_id"], {"run_id": run["id"]})
+    if error:
+        await log_event("error", f"Workflow '{wf['name']}' gagal: {error}", "error", conv["device_id"])
+
+
+async def _push_step(run_id: str, entry: dict):
+    await db.workflow_runs.update_one({"id": run_id}, {"$push": {"steps": entry}})
+
+
+async def assign(conv_id: str, agent: dict | None, by: dict | None):
+    await db.conversations.update_one({"id": conv_id}, {"$set": {
+        "assigned_agent_id": agent["user_id"] if agent else None, "assigned_agent_name": agent.get("name") if agent else None}})
+    await db.assignments.insert_one({"id": new_id(), "conversation_id": conv_id, "agent_id": agent["user_id"] if agent else None,
+                                     "agent_name": agent.get("name") if agent else None,
+                                     "assigned_by": (by or {}).get("user_id", "workflow"), "created_at": now_iso()})
+
+
+# ---------- AI ----------
+async def ai_reply(conv: dict, incoming: dict, ai: dict, force: bool = False) -> bool:
+    if not ai["enabled"]:
+        return False
+    if ai["pause_on_handoff"] and await _handoff_active(conv["id"]):
+        return False
+    from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
+    limit = max(1, min(int(ai["context_limit"] or 10), 50))
+    hist = await db.messages.find({"conversation_id": conv["id"]}, {"_id": 0, "direction": 1, "text": 1, "type": 1}) \
+        .sort("created_at", -1).limit(limit).to_list(limit)
+    lines = [f"{'Pelanggan' if h['direction'] == 'in' else 'Kami'}: {h.get('text') or '[' + h['type'] + ']'}" for h in reversed(hist)]
+    max_chars = max(50, min(int(ai["max_output_chars"] or 500), 4000))
+    system = f"{ai['prompt_template']}\nBatasi jawaban maksimal {max_chars} karakter. Jawab sebagai teks biasa tanpa markdown."
+    prompt = "Riwayat percakapan:\n" + "\n".join(lines) + "\n\nTulis balasan untuk pesan terakhir pelanggan."
+    reply = ""
+    try:
+        chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"wa-{conv['id']}-{new_id()}", system_message=system).with_model(*AI_MODEL)
+
+        async def collect():
+            out = ""
+            async for evt in chat.stream_message(UserMessage(text=prompt)):
+                if isinstance(evt, TextDelta):
+                    out += evt.content
+                elif isinstance(evt, StreamDone):
+                    break
+            return out
+
+        reply = (await asyncio.wait_for(collect(), timeout=60)).strip()[:max_chars]
+    except Exception as exc:
+        await log_event("error", f"AI reply gagal: {exc}", "error", conv["device_id"], {"conversation_id": conv["id"]})
+    if not reply:
+        if ai.get("fallback_text"):
+            await send_and_store(conv, "text", "ai", ai["fallback_text"])
+            await log_event("workflow", "AI fallback dikirim", "warn", conv["device_id"], {"conversation_id": conv["id"]})
+        return False
+    m = await send_and_store(conv, "text", "ai", reply)
+    await log_event("workflow", "AI reply terkirim" if m["status"] == "sent" else "AI reply gagal dikirim",
+                    "info" if m["status"] == "sent" else "error", conv["device_id"], {"conversation_id": conv["id"]})
+    return m["status"] == "sent"
+
+
+manager.on_message = on_wa_message
+manager.on_status = on_device_status

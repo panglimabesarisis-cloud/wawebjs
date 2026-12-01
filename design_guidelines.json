@@ -1,0 +1,107 @@
+{
+  "name": "KoneksiWA Internal Ops",
+  "description": "Internal multi-device WhatsApp connector, gateway API, agent inbox, and operational workflow automation for enterprise operations; Master Admin & Support Agents on desktop & tablet.",
+  "build_now": "Build the operational dashboard with live device metrics, QR pairing/device management, 3-pane agent inbox with human handoff toggle, step-based workflow builder, and event log viewer.",
+  "tokens": {
+    "colors": {
+      "primary": "#0D7A5F",
+      "on-primary": "#ffffff",
+      "primary-container": "#E6F4F0",
+      "on-primary-container": "#084C3B",
+      "background": "#F8FAFC",
+      "surface": "#ffffff",
+      "surface-container": "#F1F5F9",
+      "on-surface": "#0F172A",
+      "on-surface-variant": "#475569",
+      "outline": "#94A3B8",
+      "outline-variant": "#E2E8F0",
+      "error": "#B91C1C",
+      "on-error": "#ffffff",
+      "error-container": "#FEF2F2",
+      "on-error-container": "#991B1B",
+      "success-container": "#ECFDF5",
+      "on-success-container": "#065F46",
+      "warning-container": "#FFFBEB",
+      "on-warning-container": "#92400E",
+      "info-container": "#EFF6FF",
+      "on-info-container": "#1E40AF",
+      "chart-1": "#0D7A5F",
+      "chart-2": "#0284C7",
+      "chart-3": "#D97706",
+      "chart-4": "#64748B"
+    },
+    "typography": {
+      "headline-lg": {"fontFamily": "Plus Jakarta Sans", "fontSize": "22px", "fontWeight": 600, "lineHeight": 1.25},
+      "headline-md": {"fontFamily": "Plus Jakarta Sans", "fontSize": "17px", "fontWeight": 600, "lineHeight": 1.35},
+      "body-md": {"fontFamily": "Plus Jakarta Sans", "fontSize": "14px", "fontWeight": 400, "lineHeight": 1.5},
+      "label-lg": {"fontFamily": "Plus Jakarta Sans", "fontSize": "14px", "fontWeight": 500, "lineHeight": 1.4},
+      "label-md": {"fontFamily": "Plus Jakarta Sans", "fontSize": "12px", "fontWeight": 500, "lineHeight": 1.4},
+      "number-lg": {"fontFamily": "Plus Jakarta Sans", "fontSize": "26px", "fontWeight": 600, "lineHeight": 1.2, "fontFeature": "tnum"}
+    },
+    "rounded": {"sm": "4px", "md": "8px", "lg": "12px", "full": "9999px"},
+    "spacing": {"base": "4px", "sm": "8px", "md": "16px", "lg": "24px", "xl": "32px", "control": "36px", "row": "44px", "content-max": "1440px"},
+    "components": {
+      "button-primary": {"backgroundColor": "{colors.primary}", "textColor": "{colors.on-primary}", "rounded": "{rounded.md}", "height": "{spacing.control}"},
+      "button-secondary": {"backgroundColor": "{colors.surface}", "textColor": "{colors.on-surface}", "rounded": "{rounded.md}", "height": "{spacing.control}"},
+      "input": {"backgroundColor": "{colors.surface}", "textColor": "{colors.on-surface}", "rounded": "{rounded.md}", "height": "{spacing.control}"},
+      "nav-item-active": {"backgroundColor": "{colors.primary-container}", "textColor": "{colors.on-primary-container}", "rounded": "{rounded.md}"},
+      "table-header": {"backgroundColor": "{colors.surface-container}", "textColor": "{colors.on-surface-variant}", "height": "40px"},
+      "table-row": {"backgroundColor": "{colors.surface}", "textColor": "{colors.on-surface}", "height": "{spacing.row}"},
+      "badge-status": {"backgroundColor": "{colors.success-container}", "textColor": "{colors.on-success-container}", "rounded": "{rounded.full}"}
+    }
+  },
+  "guidelines": {
+    "overview": [
+      "Category: logistics and communications ops; sub-category: internal WhatsApp multi-device gateway & workflow dispatcher.",
+      "Users and usage: Master Admin managing reliability/tokens/workflows/webhooks, and Internal Agents answering live chats; desktop and tablet in operational offices.",
+      "What suits it: High-density data tables, terminal-style status pills, 3-pane responsive inbox, calm telecom-grade teal palette, strictly operational telemetry (no bloated analytics).",
+      "Concept: Hardware Gateway Telemetry Console (heartbeats, pairing QR modals, sequential step pipelines, and instant human handoff badges). Brand moment: Sign-in panel with operational status badge ('Gateway Daemon v2.4 Active') and clean brand title.",
+      "User choices: Indonesian language interface; strictly step-based workflow builder (no canvas/drag-and-drop); strictly operational dashboard; Clerk auth support; shadcn available."
+    ],
+    "colors": [
+      "Brand hue: Telecommunications emerald (#0D7A5F, step 700) drawn from WhatsApp infrastructure, paired with neutral slate grey (#F8FAFC to #0F172A).",
+      "The primary marks active connections, selected conversation tabs, action triggers, and primary CTAs.",
+      "Statuses: connected/success -> success (green), qr_ready/reconnecting/warning -> warning (amber), disconnected/error -> error (red), pairing/new/info -> info (blue), paused/handoff -> neutral (slate)."
+    ],
+    "typography": [
+      "Plus Jakarta Sans from Google Fonts at 400, 500, and 600 for all screens: crisp Indonesian legibility, excellent tabular figures for phone numbers and timestamps.",
+      "Labels 12px in on-surface-variant. Phone numbers (e.g. +62 812-3456-7890), response times, and message IDs rendered with tabular figures (tnum)."
+    ],
+    "layout": [
+      "Navigation: Persistent left sidebar (240px) with logo, operational indicator, links (Dashboard, Devices, Inbox, Workflows, Webhooks, Tokens & API, AI Settings, Logs), and active agent profile at bottom.",
+      "Content max width 1440px with 20px gutters. Clean header bar with active device ping, quick status summary, and role toggle (Master Admin / Agen).",
+      "Breakpoints: desktop >=1024px, tablet 768-1023px (sidebar collapsable), mobile <768px (horizontal scroll prevention with stacked lists and full-screen thread drawer)."
+    ],
+    "elevation_and_depth": [
+      "Flat infrastructure styling: 1px border (#E2E8F0) on cards, panels, and tables. Zero ambient shadows except for popover dialogs and QR pairing modal."
+    ],
+    "shapes": [
+      "8px corners on inputs, buttons, cards, and modal dialogs; 4px on badges and code chips; 9999px for avatar rings and status dots."
+    ],
+    "components": [
+      "States: Interactive rows hover with #F8FAFC; active conversation card highlighted with border-l-4 border-primary; error alerts show inline error-container with retry buttons.",
+      "Device Status Pill: Shows pulsing dot + status text: Connected (green), Reconnecting (amber pulse), Disconnected (red), QR Ready (cyan).",
+      "Inbox 3-Pane: Left list (search, device filter, unassigned/assigned tabs), Middle chat thread (timestamped bubbles, attachment preview, handoff banner), Right inspector (contact tags, assigned agent, automation pause toggle).",
+      "Step-Based Workflow Editor: Ordered numbered list (Step 1: Trigger -> Step 2: Condition -> Step 3: Action) with clean 'Tambah Langkah' select dropdown, no drag canvas.",
+      "Signature components: 1) WhatsApp QR Pairing Modal with auto-refresh countdown (20s) and pairing code fallback; 2) Human Handoff Banner in conversation with 'Ambil Alih Percakapan' / 'Kembalikan ke Bot'; 3) One-time Secret Token Reveal Modal with copy button."
+    ],
+    "dos_and_donts": [
+      "Do: Keep dashboard strictly operational (Active Devices, Messages Today, Disconnected, Active Handoffs, Errors); use clear Indonesian microcopy ('Hubungkan Device', 'Salin Token', 'Handoff Aktif'); show copyable phone numbers and payload previews in logs.",
+      "Don't: Do not build drag-and-drop canvas workflow builder; no flashy marketing charts or revenue analytics; no emojis in navigation labels; no raw JSON dumps without copy/beautify controls."
+    ]
+  },
+  "screens": [
+    "In build order; screen 1 is the main operational cockpit.",
+    "1. `/dashboard` Dashboard Operasional: Master Admin & Agen; answers 'Apakah gateway WhatsApp sehat dan pesan mengalir lancar?'; top 6 metric tiles (Total Device, Terhubung, Putus, Pesan Hari Ini, Workflow Aktif, Percakapan Handoff), warning alert jika ada device offline, tabel 5 Insiden Disconnect Terkini, tabel 5 Log Error Terkini; main action 'Scan QR Device Baru'.",
+    "2. `/devices` Manajemen Device: Master Admin; answers 'Device mana yang online, perlu scan ulang, atau baterai habis?'; grid kartu device dengan status live, nomor WA terdaftar, uptime, baterai/heartbeat, dan tombol 'Scan QR', 'Restart Session', 'Putus Koneksi'; main action 'Tambah Device'.",
+    "3. `/devices/:id` Detail Device & Session: Master Admin; answers 'Bagaimana riwayat heartbeat, log error koneksi, dan statistik routing device ini?'; header status koneksi, tombol re-sync, tab Event Log Session, tab Pesan Terkirim, form Edit Nama/Webhook Device; main action 'Putus & Buang Sesi'.",
+    "4. `/inbox` Inbox Percakapan Agen: Agen Internal & Admin; answers 'Pesan pelanggan apa yang perlu dijawab segera atau di-handoff dari bot?'; 3-pane layout: list percakapan (filter device, status handoff, tag), thread pesan real-time dengan quick replies & lampiran, panel kontak kanan dengan tombol 'Jeda Otomasi' dan assign agen; main action 'Kirim Pesan (Enter)'.",
+    "5. `/workflows` Otomasi & Workflow (Step-Based): Master Admin; answers 'Rule balasan otomatis apa yang aktif dan urutan langkah eksekusinya?'; list workflow aktif/nonaktif, detail drawer berisi builder berbasis step berurutan (Trigger -> Kondisi Jam Kerja/Keyword/Tag -> Aksi Kirim Teks/Gambar/Handoff/Webhook/AI Reply); main action 'Buat Workflow Baru'.",
+    "6. `/tokens` Token API & Webhook: Master Admin; answers 'Token mana yang mengakses gateway dan endpoint webhook apa yang menerima event?'; tabel API Token dengan tombol Generate (modal satu kali lihat), rotasi, revoke, serta form konfigurasi Webhook URL + secret + delivery test ping log; main action 'Generate Token Baru'.",
+    "7. `/ai-settings` Pengaturan AI Reply: Master Admin; answers 'Kapan AI membalas, prompt apa yang dipakai, dan batas token apa yang dipasang?'; toggle aktif/nonaktif AI, pemilihan device aktif, form Prompt Template, batas konteks percakapan, batas token output, toggle jeda saat handoff manusia, dan teks fallback jika AI gagal; main action 'Simpan Pengaturan AI'.",
+    "8. `/logs` Log Sistem & Audit: Master Admin; answers 'Mengapa webhook gagal terkirim atau pesan tertunda?'; tabel filterable multi-tab (Log Device, Log Webhook, Log Workflow, Log API Gateway, Log Error) dengan viewer payload JSON & tombol resend webhook; main action 'Ekspor Log CSV'."
+  ],
+  "first_run": [
+    "Demo data: 4 WhatsApp devices (CS Support Utama +628128899001 [connected], Sales Jabodetabek +628131122334 [connected], Billing & Invoice +628190011223 [qr_ready], Notifikasi Order +628782233445 [disconnected]), 8 active conversations with real Indonesian customer queries (info ongkir, komplain resi, konfirmasi pembayaran, request agen manusia), 3 step-based workflows ('Auto-Greeting Jam Kerja', 'Deteksi Kata Kunci Agen/Human Handoff', 'Forward Bukti Bayar ke Webhook Finance'), 2 API tokens (ERP Backend, Web Checkout Bot), dan log webhook delivery dengan status 200 OK & 500 error."
+  ]
+}
