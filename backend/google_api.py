@@ -64,13 +64,19 @@ async def call(env_name: str, method: str, url: str, **kwargs) -> dict:
 
 
 # ---------- Calendar ----------
-CAL = "https://www.googleapis.com/calendar/v3/calendars/primary"
+CALS = "https://www.googleapis.com/calendar/v3/calendars"
 
 
-async def list_events(time_min: str, time_max: str) -> list[dict]:
-    data = await call("GOOGLE_CALENDAR_CONNECTION_ID", "GET", f"{CAL}/events",
+async def list_calendars() -> list[dict]:
+    data = await call("GOOGLE_CALENDAR_CONNECTION_ID", "GET", "https://www.googleapis.com/calendar/v3/users/me/calendarList", params={"maxResults": 250})
+    return [{"id": c["id"], "summary": c.get("summaryOverride") or c.get("summary"), "primary": bool(c.get("primary")),
+             "color": c.get("backgroundColor") or "#F5A524", "access": c.get("accessRole")} for c in data.get("items", [])]
+
+
+async def list_events(time_min: str, time_max: str, calendar_id: str = "primary") -> list[dict]:
+    data = await call("GOOGLE_CALENDAR_CONNECTION_ID", "GET", f"{CALS}/{quote(calendar_id, safe='')}/events",
                       params={"timeMin": time_min, "timeMax": time_max, "singleEvents": "true", "orderBy": "startTime", "maxResults": 250})
-    return data.get("items", [])
+    return [{**e, "calendar_id": calendar_id} for e in data.get("items", [])]
 
 
 def _event_body(e: dict) -> dict:
@@ -86,23 +92,23 @@ def _event_body(e: dict) -> dict:
     return body
 
 
-async def create_event(e: dict) -> dict:
-    return await call("GOOGLE_CALENDAR_CONNECTION_ID", "POST", f"{CAL}/events", json=_event_body(e))
+async def create_event(e: dict, calendar_id: str = "primary") -> dict:
+    return await call("GOOGLE_CALENDAR_CONNECTION_ID", "POST", f"{CALS}/{quote(calendar_id, safe='')}/events", json=_event_body(e))
 
 
-async def update_event(event_id: str, e: dict) -> dict:
-    return await call("GOOGLE_CALENDAR_CONNECTION_ID", "PATCH", f"{CAL}/events/{quote(event_id)}", json=_event_body(e))
+async def update_event(event_id: str, e: dict, calendar_id: str = "primary") -> dict:
+    return await call("GOOGLE_CALENDAR_CONNECTION_ID", "PATCH", f"{CALS}/{quote(calendar_id, safe='')}/events/{quote(event_id)}", json=_event_body(e))
 
 
-async def delete_event(event_id: str):
-    await call("GOOGLE_CALENDAR_CONNECTION_ID", "DELETE", f"{CAL}/events/{quote(event_id)}")
+async def delete_event(event_id: str, calendar_id: str = "primary"):
+    await call("GOOGLE_CALENDAR_CONNECTION_ID", "DELETE", f"{CALS}/{quote(calendar_id, safe='')}/events/{quote(event_id)}")
 
 
-async def is_day_free(d: date) -> bool:
+async def is_day_free(d: date, calendar_id: str = "primary") -> bool:
     data = await call("GOOGLE_CALENDAR_CONNECTION_ID", "POST", "https://www.googleapis.com/calendar/v3/freeBusy",
                       json={"timeMin": f"{d.isoformat()}T00:00:00+07:00", "timeMax": f"{d.isoformat()}T23:59:59+07:00",
-                            "timeZone": TZ, "items": [{"id": "primary"}]})
-    return not data.get("calendars", {}).get("primary", {}).get("busy")
+                            "timeZone": TZ, "items": [{"id": calendar_id}]})
+    return not data.get("calendars", {}).get(calendar_id, {}).get("busy")
 
 
 # ---------- Drive + Sheets (ratecard) ----------

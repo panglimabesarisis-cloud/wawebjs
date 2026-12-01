@@ -34,3 +34,16 @@ User choices: koneksi WhatsApp asli via scan QR; login email + password; master 
 
 ## Next tasks
 - Address P1 items above as user approves.
+
+## 2026-12-01 — Fase 1 tambahan (Kalender, AI Agent, Knowledge, Usage, API Baca Data)
+- Kalender: semua kalender Google dimuat (/api/google/calendar/calendars), toggle tampil per kalender (warna), pilih kalender saat buat acara, edit/hapus memakai calendar_id sumber; blok Check calendar & Booking ready punya pilihan kalender.
+- AI Agents (/ai-agents): CRUD, Emergent Universal Key atau kunci sendiri (OpenAI, Claude, Gemini, DeepSeek, OpenAI-compatible), kunci dienkripsi (AGENT_KEY_SECRET), hanya 4 digit terakhir tampil, default/aktif, harga USD per 1 jt token, uji agent. Pengaturan lama dimigrasi ke "Agent Default" (gpt-6-luna).
+- Blok AI Knowledge (K biru): teks + ekstraksi PDF/DOCX (maks 10 MB, file asli tidak disimpan), pilih agent, mode Hanya knowledge (default) / Knowledge + umum, jika tidak tahu: fallback atau handoff. Berlaku untuk AI reply berikutnya di cabang yang sama.
+- Usage Token (/usage): pencatatan token aktual per panggilan, ringkasan hari ini/7/30 hari, rincian per tugas/agent/model, filter, CSV.
+- API Baca Data: kunci wacr_ (hash, sekali tampil, rotate/revoke, last used), GET /api/v1/data/{resource} maks 200/halaman, filter tanggal, tanpa secret; dokumentasi di halaman Tokens & API.
+- Verifikasi ringan saja (atas permintaan user, tanpa deep testing/screenshot).
+
+## Backlog
+- Fase 2/3 dari rencana tambahan (belum diotorisasi).
+- Google Drive belum terhubung (hapus file ratecard via Drive belum aktif).
+

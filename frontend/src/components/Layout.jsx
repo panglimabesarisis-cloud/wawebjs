@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { NavLink } from "react-router-dom";
 import { UserButton } from "@clerk/react";
-import { Bot, CalendarDays, FileText, Gauge, KeyRound, Inbox, Menu, Radio, Smartphone, Tag, Users, Webhook, Workflow, X } from "lucide-react";
+import { BarChart3, Bot, BrainCircuit, CalendarDays, FileText, Gauge, KeyRound, Inbox, Menu, Radio, Smartphone, Tag, Users, Webhook, Workflow, X } from "lucide-react";
 import { useMember, isAdmin } from "@/components/MemberProvider";
 
 const ADMIN_NAV = [
@@ -14,7 +14,9 @@ const ADMIN_NAV = [
   { to: "/ratecard", label: "Ratecard", icon: Tag },
   { section: "Otomasi" },
   { to: "/workflows", label: "AI Flow", icon: Workflow },
+  { to: "/ai-agents", label: "AI Agents", icon: BrainCircuit },
   { to: "/ai-settings", label: "AI Settings", icon: Bot },
+  { to: "/usage", label: "Usage Token", icon: BarChart3 },
   { section: "Integrasi" },
   { to: "/webhooks", label: "Webhooks", icon: Webhook },
   { to: "/tokens", label: "Tokens & API", icon: KeyRound },

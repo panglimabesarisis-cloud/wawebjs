@@ -3,6 +3,7 @@ export const BLOCKS = [
   { type: "send_text", label: "Send message", letter: "S", color: "#F5A524", group: "Pesan" },
   { type: "send_image", label: "Send image", letter: "G", color: "#F5A524", group: "Pesan" },
   { type: "send_document", label: "Send document", letter: "D", color: "#F5A524", group: "Pesan" },
+  { type: "ai_knowledge", label: "AI Knowledge", letter: "K", color: "#3B82F6", group: "AI" },
   { type: "ai_reply", label: "AI reply", letter: "A", color: "#3B82F6", group: "AI" },
   { type: "condition", label: "Condition", letter: "C", color: "#22C55E", group: "Logika", branches: ["yes", "no"] },
   { type: "delay", label: "Delay", letter: "W", color: "#22C55E", group: "Logika" },
@@ -28,7 +29,8 @@ export function summary(type, p = {}) {
     case "condition": return p.type === "business_hours" ? `Jam kerja ${p.start || "08:00"}–${p.end || "17:00"}` : `${p.type === "has_tag" ? "Tag" : "Kata"}: ${p.value || "-"}`;
     case "delay": return `${p.seconds ?? 5} detik`;
     case "set_tag": return p.tag || "-";
-    case "check_calendar": return "Baca tanggal dari pesan, cek Google Calendar";
+    case "ai_knowledge": return `${(p.text || "").length} karakter · ${p.mode === "general" ? "Knowledge + umum" : "Hanya knowledge"}`;
+    case "check_calendar": return `Cek ${p.calendar_name || "kalender utama"}`;
     case "create_event": return p.title || "Booking {{name}}";
     case "send_ratecard": return p.spreadsheet_name ? `${p.spreadsheet_name}${p.tab ? ` / ${p.tab}` : ""}` : "File belum dipilih";
     case "call_webhook": return p.url || "-";

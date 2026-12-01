@@ -1,5 +1,8 @@
 import { Trash2 } from "lucide-react";
-import { useFetch } from "@/lib/api";
+import { useState } from "react";
+import { toast } from "sonner";
+import { useApi, useFetch, errMsg } from "@/lib/api";
+import { Textarea } from "@/components/ui/textarea";
 import { BLOCK, BRANCH_HINT } from "@/components/flow/blocks";
 import { Params } from "@/components/workflow/StepRow";
 import { Button } from "@/components/ui/button";
@@ -73,6 +76,41 @@ function RatecardFields({ p, up }) {
   );
 }
 
+function CalendarPick({ p, up }) {
+  const { data } = useFetch("/google/calendar/calendars");
+  return <F label="Kalender"><Pick value={p.calendar_id || "primary"} onChange={(v) => up({ calendar_id: v, calendar_name: (data || []).find((c) => c.id === v)?.summary })}
+    items={[["primary", "Kalender utama"], ...(data || []).filter((c) => !c.primary).map((c) => [c.id, c.summary])]} testId="block-calendar-select" /></F>;
+}
+
+function KnowledgeFields({ p, up }) {
+  const api = useApi();
+  const { data } = useFetch("/ai-agents");
+  const [busy, setBusy] = useState(false);
+  const upload = async (file) => {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) return toast.error("File maksimal 10 MB");
+    setBusy(true);
+    try {
+      const fd = new FormData(); fd.append("file", file);
+      const r = await api.post("/knowledge/extract", fd);
+      up({ text: `${p.text ? `${p.text}\n\n` : ""}${r.data.text}`, files: [...(p.files || []), r.data.filename] });
+      toast.success(`Teks dari ${r.data.filename} ditambahkan`);
+    } catch (e) { toast.error(errMsg(e)); }
+    setBusy(false);
+  };
+  return (
+    <div className="space-y-3">
+      <F label="AI agent"><Pick value={p.agent_id || "default"} onChange={(v) => up({ agent_id: v === "default" ? null : v })} items={[["default", "Agent default"], ...(data?.agents || []).filter((a) => a.active).map((a) => [a.id, a.name])]} testId="block-knowledge-agent" /></F>
+      <F label="Mode jawaban"><Pick value={p.mode || "only"} onChange={(v) => up({ mode: v })} items={[["only", "Hanya dari knowledge"], ["general", "Knowledge + pengetahuan umum"]]} testId="block-knowledge-mode" /></F>
+      {(p.mode || "only") === "only" && <F label="Jika tidak tahu"><Pick value={p.unknown_action || "fallback"} onChange={(v) => up({ unknown_action: v })} items={[["fallback", "Kirim teks fallback"], ["handoff", "Serahkan ke agen"]]} testId="block-knowledge-unknown" /></F>}
+      <F label="Upload PDF / DOCX (maks 10 MB, hanya teks disimpan)"><Input type="file" accept=".pdf,.docx" disabled={busy} onChange={(e) => { upload(e.target.files[0]); e.target.value = ""; }} data-testid="block-knowledge-file" /></F>
+      {p.files?.length > 0 && <p className="text-[11px] text-slate-500">Sumber: {p.files.join(", ")}</p>}
+      <F label="Knowledge (bisa diedit)"><Textarea rows={10} value={p.text || ""} onChange={(e) => up({ text: e.target.value })} data-testid="block-knowledge-text" /></F>
+      <p className="text-[11px] text-slate-500">Berlaku untuk blok AI reply sesudahnya di cabang yang sama.</p>
+    </div>
+  );
+}
+
 export function BlockEditor({ node, update, remove, agents }) {
   if (!node) return <p className="p-4 text-sm text-slate-500" data-testid="block-editor-empty">Klik blok di kanvas untuk mengedit.</p>;
   const { type, params = {}, label } = node.data;
@@ -91,9 +129,11 @@ export function BlockEditor({ node, update, remove, agents }) {
       {type === "trigger" && <TriggerFields p={params} up={up} />}
       {type === "condition" && <ConditionFields p={params} up={up} />}
       {type === "send_ratecard" && <RatecardFields p={params} up={up} />}
+      {type === "ai_knowledge" && <KnowledgeFields p={params} up={up} />}
+      {["check_calendar", "create_event"].includes(type) && <CalendarPick p={params} up={up} />}
       {type === "check_calendar" && <p className="text-xs text-slate-500">Membaca tanggal dari pesan pelanggan (mis. 25/12/2026 atau 25 Desember), lalu cek Google Calendar. Cabang Ya = kosong.</p>}
       {type === "create_event" && <F label="Judul acara (variabel {{name}}, {{phone}})"><Input value={params.title || ""} onChange={(e) => up({ title: e.target.value })} placeholder="Booking {{name}}" data-testid="block-event-title" /></F>}
-      {!["trigger", "condition", "send_ratecard", "check_calendar", "create_event"].includes(type) && (
+      {!["trigger", "condition", "send_ratecard", "check_calendar", "create_event", "ai_knowledge"].includes(type) && (
         <Params step={{ type, params }} set={(s) => update({ params: s.params })} agents={agents} idx={0} />
       )}
       {hint && <p className="rounded-lg bg-slate-50 p-2 text-[11px] text-slate-500">Sambungkan titik hijau ({hint.yes}) dan merah ({hint.no}) ke blok berikutnya.</p>}

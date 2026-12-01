@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { useApi, useFetch, errMsg, fmtAgo, fmtTime, BACKEND_URL } from "@/lib/api";
 import { PageHeader, Panel, Empty } from "@/components/PageHeader";
 import { LevelBadge } from "@/components/StatusPill";
+import { ReadKeys } from "@/components/ReadKeys";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -131,6 +132,7 @@ export default function Tokens() {
         </div>
         <div className="xl:col-span-2"><ApiDocs /></div>
       </div>
+      <div className="mt-6"><ReadKeys /></div>
       <RevealDialog token={reveal} onClose={() => setReveal(null)} />
     </div>
   );

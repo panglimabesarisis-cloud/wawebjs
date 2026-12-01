@@ -31,30 +31,39 @@ class EventIn(BaseModel):
     start: str
     end: str | None = None
     all_day: bool = False
+    calendar_id: str = "primary"
+
+
+@router.get("/calendar/calendars")
+async def calendars(_: dict = Depends(require_admin)):
+    return await guard(g.list_calendars())
 
 
 @router.get("/calendar/events")
-async def events(time_min: str, time_max: str, _: dict = Depends(require_admin)):
-    return await guard(g.list_events(time_min, time_max))
+async def events(time_min: str, time_max: str, calendar_ids: str = "primary", _: dict = Depends(require_admin)):
+    out = []
+    for cid in [c for c in calendar_ids.split(",") if c][:20]:
+        out += await guard(g.list_events(time_min, time_max, cid))
+    return out
 
 
 @router.post("/calendar/events")
 async def add_event(body: EventIn, member: dict = Depends(require_admin)):
-    ev = await guard(g.create_event(body.model_dump()))
+    ev = await guard(g.create_event(body.model_dump(), body.calendar_id))
     await log_event("audit", f"{member.get('name')}: buat acara kalender '{body.summary}'")
     return ev
 
 
 @router.patch("/calendar/events/{event_id}")
 async def edit_event(event_id: str, body: EventIn, member: dict = Depends(require_admin)):
-    ev = await guard(g.update_event(event_id, body.model_dump()))
+    ev = await guard(g.update_event(event_id, body.model_dump(), body.calendar_id))
     await log_event("audit", f"{member.get('name')}: ubah acara kalender '{body.summary}'")
     return ev
 
 
 @router.delete("/calendar/events/{event_id}")
-async def remove_event(event_id: str, member: dict = Depends(require_admin)):
-    await guard(g.delete_event(event_id))
+async def remove_event(event_id: str, calendar_id: str = "primary", member: dict = Depends(require_admin)):
+    await guard(g.delete_event(event_id, calendar_id))
     await log_event("audit", f"{member.get('name')}: hapus acara kalender {event_id}")
     return {"ok": True}
 

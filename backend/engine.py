@@ -364,8 +364,11 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
                 entry["detail"] = await _post_signed(p.get("url"), {"event": "workflow.call", "workflow_id": wf["id"], "conversation_id": conv["id"],
                                                                      "contact": {"phone": contact.get("phone"), "name": contact.get("name"), "tags": contact.get("tags")},
                                                                      "message": {"text": incoming.get("text"), "type": incoming.get("type")}}, p.get("secret"))
+            elif t == "ai_knowledge":
+                ctx["kb"] = {"text": p.get("text") or "", "agent_id": p.get("agent_id"), "mode": p.get("mode") or "only", "unknown_action": p.get("unknown_action") or "fallback"}
+                entry["detail"] = f"{len(ctx['kb']['text'])} karakter, mode {ctx['kb']['mode']}"
             elif t == "ai_reply":
-                ok = await ai_reply(conv, incoming, await get_ai_settings(), force=True)
+                ok = await ai_reply(conv, incoming, await get_ai_settings(), force=True, kb=ctx.get("kb"), workflow_name=wf["name"])
                 entry["detail"] = "replied" if ok else "fallback/skip"
             elif t == "assign_agent":
                 agent = await db.users.find_one({"user_id": p.get("agent_id")}, {"_id": 0})
@@ -390,7 +393,7 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
                     branch, entry["detail"] = "no", "tanggal tidak ditemukan di pesan"
                 else:
                     ctx["date"] = d
-                    free = await gapi.is_day_free(d)
+                    free = await gapi.is_day_free(d, p.get("calendar_id") or "primary")
                     branch, entry["detail"] = ("yes" if free else "no"), f"{d.isoformat()} {'kosong' if free else 'terisi'}"
             elif t == "create_event":
                 d = ctx.get("date") or parse_date(incoming.get("text"))
@@ -398,7 +401,7 @@ async def execute_workflow(wf: dict, conv: dict, contact: dict, incoming: dict):
                     raise RuntimeError("Tanggal acara tidak ditemukan di pesan")
                 ev = await gapi.create_event({"summary": render(p.get("title") or "Booking {{name}}", contact, incoming),
                                               "description": f"WhatsApp +{contact.get('phone')}: {incoming.get('text')}",
-                                              "start": d.isoformat(), "all_day": True})
+                                              "start": d.isoformat(), "all_day": True}, p.get("calendar_id") or "primary")
                 entry["detail"] = f"{d.isoformat()} {ev.get('id', '')}"
             elif t == "send_ratecard":
                 if not p.get("spreadsheet_id"):
@@ -440,35 +443,40 @@ async def assign(conv_id: str, agent: dict | None, by: dict | None):
 
 
 # ---------- AI ----------
-async def ai_reply(conv: dict, incoming: dict, ai: dict, force: bool = False) -> bool:
+async def ai_reply(conv: dict, incoming: dict, ai: dict, force: bool = False, kb: dict | None = None, workflow_name: str | None = None) -> bool:
     if not ai["enabled"]:
         return False
     if ai["pause_on_handoff"] and await _handoff_active(conv["id"]):
         return False
-    from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
-    limit = max(1, min(int(ai["context_limit"] or 10), 50))
+    import ai_agents
+    agent = await ai_agents.get_agent((kb or {}).get("agent_id"))
+    if not agent:
+        await log_event("error", "Tidak ada AI agent aktif", "error", conv["device_id"])
+        return False
+    limit = max(1, min(int(agent.get("context_limit") or 10), 50))
     hist = await db.messages.find({"conversation_id": conv["id"]}, {"_id": 0, "direction": 1, "text": 1, "type": 1}) \
         .sort("created_at", -1).limit(limit).to_list(limit)
     lines = [f"{'Pelanggan' if h['direction'] == 'in' else 'Kami'}: {h.get('text') or '[' + h['type'] + ']'}" for h in reversed(hist)]
-    max_chars = max(50, min(int(ai["max_output_chars"] or 500), 4000))
-    system = f"{ai['prompt_template']}\nBatasi jawaban maksimal {max_chars} karakter. Jawab sebagai teks biasa tanpa markdown."
+    max_chars = max(50, min(int(agent.get("max_output_chars") or 500), 4000))
+    system = f"{agent.get('prompt') or ai['prompt_template']}\nBatasi jawaban maksimal {max_chars} karakter. Jawab sebagai teks biasa tanpa markdown."
+    if kb and kb.get("text"):
+        rule = ("Jawab HANYA berdasarkan KNOWLEDGE di bawah. Jika jawabannya tidak ada di knowledge, balas persis: [TIDAK_TAHU]"
+                if kb.get("mode", "only") == "only" else "Utamakan KNOWLEDGE di bawah, boleh dilengkapi pengetahuan umum.")
+        system += f"\n\n{rule}\n\nKNOWLEDGE:\n{kb['text'][:30000]}"
     prompt = "Riwayat percakapan:\n" + "\n".join(lines) + "\n\nTulis balasan untuk pesan terakhir pelanggan."
-    reply = ""
+    reply, task = "", "ai_reply_workflow" if force else "ai_reply_auto"
     try:
-        chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"wa-{conv['id']}-{new_id()}", system_message=system).with_model(*AI_MODEL)
-
-        async def collect():
-            out = ""
-            async for evt in chat.stream_message(UserMessage(text=prompt)):
-                if isinstance(evt, TextDelta):
-                    out += evt.content
-                elif isinstance(evt, StreamDone):
-                    break
-            return out
-
-        reply = (await asyncio.wait_for(collect(), timeout=60)).strip()[:max_chars]
+        text, tin, tout = await asyncio.wait_for(ai_agents.call_agent(agent, system, prompt, max_chars), timeout=60)
+        reply = text.strip()[:max_chars]
+        await ai_agents.record_usage(agent, task, tin, tout, conv["device_id"], conv["id"], workflow_name)
     except Exception as exc:
-        await log_event("error", f"AI reply gagal: {exc}", "error", conv["device_id"], {"conversation_id": conv["id"]})
+        await ai_agents.record_usage(agent, task, 0, 0, conv["device_id"], conv["id"], workflow_name, ok=False)
+        await log_event("error", f"AI reply gagal ({agent['name']}): {str(exc)[:300]}", "error", conv["device_id"], {"conversation_id": conv["id"]})
+    if "[TIDAK_TAHU]" in reply:
+        reply = ""
+        if kb and kb.get("unknown_action") == "handoff":
+            await db.conversations.update_one({"id": conv["id"]}, {"$set": {"handoff": True, "automation_paused": True, "handoff_at": now_iso()}})
+    ai = {**ai, "fallback_text": agent.get("fallback_text") or ai.get("fallback_text")}
     if ai["pause_on_handoff"] and await _handoff_active(conv["id"]):
         await log_event("workflow", "AI reply dibatalkan: handoff aktif saat AI memproses", "info", conv["device_id"], {"conversation_id": conv["id"]})
         return False
