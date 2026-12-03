@@ -12,6 +12,7 @@ import httpx
 from pymongo.errors import DuplicateKeyError
 
 import google_api as gapi
+import media
 
 from core import db, log, log_event, new_id, now_iso
 from wa_manager import manager, DeviceNotConnected
@@ -100,8 +101,16 @@ async def on_device_status(device_id: str, status: str, previous: str | None, er
 
 
 # ---------- Messages ----------
+def _unwrap(m):
+    """Disappearing chats and captioned documents nest the real message one level down."""
+    for field in ("ephemeralMessage", "documentWithCaptionMessage"):
+        if m.HasField(field):
+            m = getattr(m, field).message
+    return m
+
+
 def _extract(ev) -> tuple[str, str]:
-    m = ev.Message
+    m = _unwrap(ev.Message)
     try:
         if m.conversation:
             return "text", m.conversation
@@ -127,10 +136,14 @@ async def on_wa_message(device_id: str, ev):
     kind, text = _extract(ev)
     if kind == "other" and not text:
         return
-    await process_incoming(device_id, f"{src.Chat.User}@{src.Chat.Server}", ev.Info.ID, kind, text or "", ev.Info.Pushname or "")
+    await process_incoming(device_id, f"{src.Chat.User}@{src.Chat.Server}", ev.Info.ID, kind, text or "", ev.Info.Pushname or "",
+                           _unwrap(ev.Message) if kind in ("image", "document") else None)
 
 
-async def process_incoming(device_id: str, chat_jid: str, wa_id: str, kind: str, text: str, push_name: str = ""):
+_downloads: set[asyncio.Task] = set()
+
+
+async def process_incoming(device_id: str, chat_jid: str, wa_id: str, kind: str, text: str, push_name: str = "", raw=None):
     ts = now_iso()
     user = chat_jid.split("@")[0]
     contact = await db.contacts.find_one_and_update(
@@ -151,6 +164,11 @@ async def process_incoming(device_id: str, chat_jid: str, wa_id: str, kind: str,
         await log_event("device", f"Event duplikat diabaikan ({wa_id})", "info", device_id)
         return None
     msg.pop("_id", None)
+    if raw is not None:
+        # in the background: a slow download must not delay webhooks or automation
+        task = asyncio.create_task(media.save_incoming(device_id, msg["id"], kind, raw))
+        _downloads.add(task)
+        task.add_done_callback(_downloads.discard)
     await db.conversations.update_one({"id": conv["id"]}, {
         "$set": {"last_message": text[:200] or f"[{kind}]", "last_message_at": ts, "contact_name": contact["name"], "phone": contact["phone"]},
         "$inc": {"unread": 1}})

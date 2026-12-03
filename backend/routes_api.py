@@ -62,7 +62,7 @@ async def submit_form(workflow_id: str, body: FormIn, dev: dict = Depends(token_
     wf = await db.workflow_definitions.find_one({"id": workflow_id, "active": True, "trigger.type": "form"}, P)
     if not wf or (wf.get("device_ids") and dev["id"] not in wf["device_ids"]):
         raise HTTPException(404, "Flow dengan trigger Incoming Form tidak ditemukan / tidak aktif")
-    if dev["status"] != "connected" or not await manager.is_connected(dev["id"]):
+    if not await manager.ensure_connected(dev["id"]):
         raise HTTPException(409, {"error": "device_not_connected", "message": "Device tidak terhubung"})
     try:
         conv, contact = await engine.conv_for_phone(dev["id"], body.to)
@@ -78,7 +78,7 @@ async def submit_form(workflow_id: str, body: FormIn, dev: dict = Depends(token_
 
 
 async def _send(dev: dict, to: str, kind: str, text: str = "", url: str | None = None, filename: str | None = None):
-    if dev["status"] != "connected" or not await manager.is_connected(dev["id"]):
+    if not await manager.ensure_connected(dev["id"]):
         raise HTTPException(409, {"error": "device_not_connected", "status": dev["status"], "message": "Device tidak terhubung"})
     conv = await _conversation_for(dev, to)
     m = await engine.send_and_store(conv, kind, "api", text, url=url, filename=filename)

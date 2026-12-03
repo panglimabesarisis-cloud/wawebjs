@@ -1,9 +1,11 @@
 import re
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 import engine
+import media
 from core import db, log_event, now_iso, require_staff, require_admin, IN_ENV, effective_role
 
 router = APIRouter(prefix="/api/inbox")
@@ -63,6 +65,20 @@ async def get_conversation(conv_id: str, member: dict = Depends(require_staff)):
     if c.get("unread"):
         await db.conversations.update_one({"id": conv_id}, {"$set": {"unread": 0}})
     return {**c, "contact": contact, "messages": list(reversed(msgs)), "device": dev}
+
+
+@router.get("/conversations/{conv_id}/messages/{msg_id}/media")
+async def message_media(conv_id: str, msg_id: str, member: dict = Depends(require_staff)):
+    await _conv(conv_id, member)
+    m = await db.messages.find_one({"id": msg_id, "conversation_id": conv_id}, P)
+    if not m or not m.get("media_id"):
+        raise HTTPException(404, "File tidak tersedia")
+    inline = m.get("mimetype") in media.INLINE_TYPES
+    return Response(
+        content=await media.read(m["media_id"]),
+        media_type=m["mimetype"] if inline else "application/octet-stream",
+        headers={"Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(m.get('filename') or 'file', safe='')}",
+                 "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600"})
 
 
 class ReplyIn(BaseModel):
@@ -139,6 +155,7 @@ class DeleteIn(BaseModel):
 
 @router.post("/conversations/delete")
 async def delete_conversations(body: DeleteIn, member: dict = Depends(require_admin)):
+    await media.delete_for_conversations(body.ids)
     await db.messages.delete_many({"conversation_id": {"$in": body.ids}})
     r = await db.conversations.delete_many({"id": {"$in": body.ids}})
     await log_event("audit", f"{member.get('name')}: hapus {r.deleted_count} percakapan", "info")

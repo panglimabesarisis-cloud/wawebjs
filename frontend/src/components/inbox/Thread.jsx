@@ -7,6 +7,35 @@ import { Textarea } from "@/components/ui/textarea";
 
 const SENDER = { agent: "Agen", workflow: "Workflow", ai: "AI Assistant", api: "API", contact: "Client" };
 
+// The file needs the login token, so fetch it and show it from a local object URL.
+function Media({ m }) {
+  const api = useApi();
+  const [url, setUrl] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    let obj = null;
+    api.get(`/inbox/conversations/${m.conversation_id}/messages/${m.id}/media`, { responseType: "blob" })
+      .then((r) => { if (alive) { obj = URL.createObjectURL(r.data); setUrl(obj); } })
+      .catch(() => { if (alive) setFailed(true); });
+    return () => { alive = false; if (obj) URL.revokeObjectURL(obj); };
+  }, [api, m.conversation_id, m.id, m.media_id]);
+  if (failed) return <div className="mb-1 text-xs text-red-700">File gagal dimuat</div>;
+  if (!url) return <div className="mb-1 text-xs text-slate-500">Memuat file…</div>;
+  if (m.type === "image") {
+    return (
+      <a href={url} download={m.filename || "gambar"}>
+        <img src={url} alt={m.text || "Gambar dari client"} className="mb-1 max-h-64 rounded-lg" data-testid={`media-${m.id}`} />
+      </a>
+    );
+  }
+  return (
+    <a href={url} download={m.filename || "file"} className="mb-1 flex items-center gap-1 text-xs underline" data-testid={`media-${m.id}`}>
+      <FileText size={12} /> {m.filename || "Dokumen"}
+    </a>
+  );
+}
+
 function Bubble({ m }) {
   const out = m.direction === "out";
   return (
@@ -15,7 +44,8 @@ function Bubble({ m }) {
         {SENDER[m.sender] || m.sender}{m.agent_name ? ` · ${m.agent_name}` : ""}
       </div>
       <div className={`max-w-[78%] rounded-2xl px-4 py-2.5 text-sm ${out ? "bg-[#DCF3EA]" : "border border-slate-200 bg-slate-100"}`}>
-        {m.type !== "text" && (
+        {m.media_id && <Media m={m} />}
+        {m.type !== "text" && !m.media_id && (
           <div className="mb-1 flex items-center gap-1 text-xs text-slate-500">
             {m.type === "image" ? <ImageIcon size={12} /> : <FileText size={12} />}
             {m.media_url ? <a href={m.media_url} target="_blank" rel="noreferrer" className="underline">{m.filename || m.type}</a> : m.type}
@@ -35,15 +65,17 @@ export function Thread({ conv, onBack, onChanged, onDelete }) {
   const api = useApi();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false); // state updates too late to stop a second Enter
   const end = useRef(null);
   const count = conv?.messages?.length;
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [count, conv?.id]);
 
   const send = async () => {
-    if (!text.trim() || busy) return;
+    if (!text.trim() || sending.current) return;
+    sending.current = true;
     setBusy(true);
     try { await api.post(`/inbox/conversations/${conv.id}/reply`, { text }); setText(""); onChanged(); }
-    catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+    catch (e) { toast.error(errMsg(e)); } finally { sending.current = false; setBusy(false); }
   };
   const handoff = async (active) => {
     try { await api.post(`/inbox/conversations/${conv.id}/handoff`, { active }); onChanged(); } catch (e) { toast.error(errMsg(e)); }
