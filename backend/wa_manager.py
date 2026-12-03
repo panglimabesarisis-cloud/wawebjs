@@ -49,6 +49,7 @@ class DeviceManager:
         self.on_status = None
         self._hb_task = None
         self._locks: dict[str, asyncio.Lock] = {}
+        self._start_locks: dict[str, asyncio.Lock] = {}
         self._started: dict[str, float] = {}
         self._misses: dict[str, int] = {}
         self._fail_restart: dict[str, float] = {}
@@ -158,6 +159,11 @@ class DeviceManager:
                                              {"$set": {"ended_at": now_iso(), "end_reason": reason}})
 
     async def start(self, device_id: str, fresh: bool = False):
+        # manual and automatic reconnects must never open two clients on one session
+        async with self._start_locks.setdefault(device_id, asyncio.Lock()):
+            await self._start(device_id, fresh)
+
+    async def _start(self, device_id: str, fresh: bool):
         await self.stop(device_id)
         path = self.session_path(device_id)
         if fresh and path.exists():
@@ -270,25 +276,23 @@ class DeviceManager:
         if not await self.ensure_connected(device_id):
             raise DeviceNotConnected("Device tidak terhubung")
         c = self.clients[device_id]
-        for attempt in range(2):
-            try:
-                if kind == "text":
-                    resp = await c.send_message(jid, text)
-                elif kind == "image":
-                    resp = await c.send_image(jid, url, caption=caption or None)
-                elif kind == "document":
-                    resp = await c.send_document(jid, url, caption=caption or None, title=filename, filename=filename)
-                else:
-                    raise ValueError(f"Tipe pesan tidak didukung: {kind}")
-                return getattr(resp, "ID", "") or ""
-            except (ValueError, DeviceNotConnected):
-                raise
-            except Exception:
-                if attempt == 1 or not await self.is_connected(device_id):
-                    if kind == "text":
-                        self._spawn(self._restart_after_send_failure(device_id))
-                    raise
-                await asyncio.sleep(2)
+        # no automatic resend: an error can arrive after WhatsApp already accepted the message
+        try:
+            if kind == "text":
+                resp = await c.send_message(jid, text)
+            elif kind == "image":
+                resp = await c.send_image(jid, url, caption=caption or None)
+            elif kind == "document":
+                resp = await c.send_document(jid, url, caption=caption or None, title=filename, filename=filename)
+            else:
+                raise ValueError(f"Tipe pesan tidak didukung: {kind}")
+        except ValueError:
+            raise
+        except Exception:
+            if kind == "text":
+                self._spawn(self._restart_after_send_failure(device_id))
+            raise
+        return getattr(resp, "ID", "") or ""
 
     async def heartbeat_loop(self):
         while True:
