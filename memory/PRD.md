@@ -55,3 +55,9 @@ User choices: koneksi WhatsApp asli via scan QR; login email + password; master 
 - Palet blok punya pencarian + filter grup.
 - Belum: Invoice, Contract, Payment Stripe (menyusul).
 
+
+## 2026-12-01 — Backup ZIP proyek (khusus Master Admin)
+- Menu Sistem → Backup (/backup). GET /api/backup/zip (require_admin) membuat ZIP baru tiap klik, file sementara dihapus setelah terkirim, tercatat di Logs (audit).
+- Isi: seluruh /app termasuk .env & wa_sessions; tanpa node_modules, build, cache, .git; tanpa isi database.
+- Fase 2/3: ZIP tanpa rahasia, ekspor database, backup terjadwal ke Google Drive.
+

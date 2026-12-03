@@ -1,35 +1,45 @@
-# KoneksiWA: login admin di versi live
+# KoneksiWA: unduh seluruh proyek sebagai ZIP (khusus admin)
 
-Panduan supaya pemilik bisa masuk sebagai Master Admin di aplikasi live (https://wa-gateway-ops.emergent.host).
-Tidak ada password admin bawaan. Pemilik membuat sendiri password-nya saat pertama kali mendaftar di versi live.
+Halaman "Backup" baru di aplikasi KoneksiWA, berisi tombol untuk mengunduh seluruh file proyek sebagai satu file ZIP, termasuk file rahasia.
+Hanya Master Admin yang sudah login yang bisa membuka halaman ini dan mengunduh file-nya. Cara ini juga jadi jalan keluar selama Save to GitHub masih bermasalah.
 
 ## Untuk siapa
-Pemilik aplikasi dengan email panglimabesarisis@gmail.com.
+Hanya pemilik aplikasi (Master Admin). Agen dan pengguna yang statusnya masih pending tidak melihat menu ini dan tidak bisa mengunduh.
 
-## Penyebab "reset password tidak bisa"
-- Versi preview dan versi live punya sistem login terpisah. Akun yang dibuat di preview tidak ikut pindah ke live.
-- Di versi live belum ada akun dengan email tersebut, jadi reset password tidak menemukan akun apa pun. Ini perilaku normal dan bukan kerusakan.
+## Fitur dan pengalaman
+- Menu baru **Backup** di bagian *Sistem* pada sidebar.
+- Halaman berisi satu tombol **Unduh ZIP proyek** dan keterangan singkat isi ZIP.
+- Sebelum unduhan dimulai, muncul peringatan: *"ZIP ini berisi kunci dan sesi WhatsApp. Siapa pun yang memegang file ini bisa memakai nomor WhatsApp dan kunci Anda. Simpan di tempat aman."* Unduhan berjalan setelah Anda menekan **Saya mengerti, unduh**.
+- ZIP dibuat baru setiap kali tombol ditekan, jadi isinya selalu versi terbaru. File ZIP tidak disimpan di server dan tidak punya link publik. Link unduh hanya berlaku untuk sesi login admin yang sedang aktif.
+- Setiap unduhan tercatat di **Logs** (audit): siapa yang mengunduh dan kapan.
+- Nama file: `koneksiwa-backup-TANGGAL-JAM.zip`.
 
-## Langkah dan pengalaman
-1. Buka https://wa-gateway-ops.emergent.host/sign-up. Jangan lewat halaman masuk.
-2. Isi email panglimabesarisis@gmail.com dan buat password baru.
-3. Masukkan kode verifikasi yang dikirim ke email tersebut (periksa juga folder Spam/Promosi).
-4. Setelah email terverifikasi, akun otomatis menjadi Master Admin dan langsung masuk ke Dashboard.
-5. Selanjutnya cukup masuk lewat /sign-in. Fitur "Lupa password" baru bisa dipakai setelah akun ini ada.
+## Isi ZIP
+- **Termasuk:**
+  - semua kode frontend dan backend
+  - file pengaturan `.env`, berisi kunci
+  - sesi WhatsApp perangkat (`wa_sessions`)
+  - catatan proyek, skrip uji, dan pengaturan desain
+- **Tidak termasuk:** folder hasil instalasi dan cache, misalnya `node_modules`, folder build, dan riwayat git. Ukurannya ratusan MB dan bisa dibuat ulang otomatis dari daftar dependensi yang ikut di dalam ZIP.
+- **Tidak termasuk:** isi database (data percakapan, kontak, log). ZIP ini berisi file proyek saja, bukan backup data.
 
 ## Alur pengguna
-Daftar → verifikasi kode email → Dashboard admin. Anggota tim lain yang mendaftar masuk sebagai "pending" sampai admin menyetujuinya di menu Pengguna.
+Login sebagai Master Admin → menu **Backup** → **Unduh ZIP proyek** → setujui peringatan → file ZIP terunduh ke perangkat Anda.
 
 ## Kesan UI/UX
-Tampilan halaman daftar dan masuk tetap memakai tema navy-emas yang sudah ada, tanpa perubahan.
+Mengikuti tema navy-emas yang sudah ada:
+- satu kartu sederhana berisi ikon arsip, keterangan isi, dan tombol emas
+- peringatan keamanan berwarna kuning
+- saat ZIP sedang disiapkan, tombol menampilkan indikator proses
 
 ## Tahapan
-- **Fase 1 (sekarang):** pemilik mendaftar di live dengan langkah di atas. Tidak ada perubahan kode. Jika daftar gagal (kode tidak datang, muncul error, atau setelah masuk tidak menjadi admin), penyebabnya diperiksa langsung di versi live, lalu diperbaiki dan diterbitkan ulang.
-- **Fase 2:** tambah admin lain lewat daftar email admin (pengaturan ADMIN_EMAIL di Secrets), tanpa membagikan password.
-- **Fase 3:** opsi masuk tambahan (misalnya Google, atau kode email tanpa password) jika diinginkan.
+- **Fase 1 (sekarang):** halaman Backup khusus admin, tombol unduh ZIP berisi file proyek beserta file rahasia, peringatan keamanan, dan catatan di Logs.
+- **Fase 2:** opsi ZIP tanpa file rahasia, yang aman untuk dibagikan, serta opsi menyertakan ekspor database.
+- **Fase 3:** backup otomatis terjadwal (misalnya mingguan) ke Google Drive setelah Drive terhubung.
 
 ## Asumsi
-- Email admin yang berlaku di live sama dengan di preview: panglimabesarisis@gmail.com. Nilai ini ikut terbawa saat terbit pertama.
-- Akun admin hanya dibuat oleh pemilik sendiri. Tidak ada password yang dibuatkan atau dibagikan oleh pembuat aplikasi, demi keamanan.
-- Status admin hanya diberikan setelah email terverifikasi.
-- Data akun uji dari preview yang ikut tersalin ke live tidak bisa dipakai untuk masuk dan tidak tampil di halaman Pengguna versi live.
+- Tombol unduh dipakai di **versi preview**, karena di sanalah seluruh file proyek berada. Di versi live, ZIP hanya berisi salinan yang diterbitkan. Kunci live tidak ada di file `.env` versi live, karena disimpan terpisah oleh platform.
+- `node_modules`, folder build, cache, dan riwayat git tidak dimasukkan supaya ukuran ZIP wajar.
+- Database tidak ikut di dalam ZIP.
+- Hanya peran Master Admin yang boleh mengunduh, dan aturan ini juga dicek di server, bukan hanya disembunyikan dari menu.
+- Tidak ada perubahan pada fitur lain atau data pelanggan.

@@ -21,6 +21,7 @@ import routes_inbox
 import routes_api
 import routes_google
 import routes_read
+import routes_backup
 import ai_agents
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -68,6 +69,7 @@ app.include_router(routes_inbox.router)
 app.include_router(routes_api.router)
 app.include_router(routes_google.router)
 app.include_router(routes_read.router)
+app.include_router(routes_backup.router)
 app.include_router(ai_agents.router)
 
 

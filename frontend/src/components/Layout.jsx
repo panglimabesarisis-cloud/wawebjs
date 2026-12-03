@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { NavLink } from "react-router-dom";
 import { UserButton } from "@clerk/react";
-import { BarChart3, Bot, BrainCircuit, CalendarDays, FileText, Gauge, KeyRound, Inbox, Menu, Radio, Smartphone, Tag, Users, Webhook, Workflow, X } from "lucide-react";
+import { Archive, BarChart3, Bot, BrainCircuit, CalendarDays, FileText, Gauge, KeyRound, Inbox, Menu, Radio, Smartphone, Tag, Users, Webhook, Workflow, X } from "lucide-react";
 import { useMember, isAdmin } from "@/components/MemberProvider";
 
 const ADMIN_NAV = [
@@ -23,6 +23,7 @@ const ADMIN_NAV = [
   { section: "Sistem" },
   { to: "/logs", label: "Logs", icon: FileText },
   { to: "/users", label: "Pengguna", icon: Users },
+  { to: "/backup", label: "Backup", icon: Archive },
 ];
 const AGENT_NAV = [{ to: "/inbox", label: "Inbox", icon: Inbox }];
 

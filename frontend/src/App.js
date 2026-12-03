@@ -21,6 +21,7 @@ import CalendarPage from "@/pages/Calendar";
 import Ratecard from "@/pages/Ratecard";
 import AIAgents from "@/pages/AIAgents";
 import Usage from "@/pages/Usage";
+import Backup from "@/pages/Backup";
 
 const AdminOnly = ({ children }) => (isAdmin(useMember()) ? children : <Navigate to="/inbox" replace />);
 
@@ -46,6 +47,7 @@ function RoleRoutes() {
         <Route path="/ratecard" element={<AdminOnly><Ratecard /></AdminOnly>} />
         <Route path="/ai-agents" element={<AdminOnly><AIAgents /></AdminOnly>} />
         <Route path="/usage" element={<AdminOnly><Usage /></AdminOnly>} />
+        <Route path="/backup" element={<AdminOnly><Backup /></AdminOnly>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Layout>
