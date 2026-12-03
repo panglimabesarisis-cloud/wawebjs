@@ -5,15 +5,27 @@ import zipfile
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from bson import json_util
 from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
-from core import log_event, require_admin
+from core import db, log_event, require_admin
 
 router = APIRouter(prefix="/api")
 ROOT = "/app"
 SKIP_DIRS = {"node_modules", ".git", "build", "dist", "__pycache__", ".cache", ".ruff_cache", ".pytest_cache", ".venv", "venv"}
+
+
+async def _dump_db(path: str) -> int:
+    total = 0
+    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as z:
+        for name in sorted(await db.list_collection_names()):
+            with z.open(f"database/{name}.jsonl", "w") as out:
+                async for doc in db[name].find({}):
+                    out.write((json_util.dumps(doc) + "\n").encode())
+                    total += 1
+    return total
 
 
 def _build(path: str):
@@ -27,13 +39,15 @@ def _build(path: str):
 
 
 @router.get("/backup/zip")
-async def backup_zip(member: dict = Depends(require_admin)):
+async def backup_zip(include_db: bool = False, member: dict = Depends(require_admin)):
     stamp = datetime.now(ZoneInfo("Asia/Jakarta")).strftime("%Y%m%d-%H%M")
     fd, path = tempfile.mkstemp(suffix=".zip")
     os.close(fd)
     await asyncio.to_thread(_build, path)
+    docs = await _dump_db(path) if include_db else 0
     size = os.path.getsize(path)
-    await log_event("audit", f"{member.get('name') or member.get('user_id')}: unduh backup ZIP proyek ({size // 1024} KB)", "info", None,
-                    {"email": member.get("email"), "size": size})
+    note = f", + database {docs} dokumen" if include_db else ""
+    await log_event("audit", f"{member.get('name') or member.get('user_id')}: unduh backup ZIP proyek ({size // 1024} KB{note})", "info", None,
+                    {"email": member.get("email"), "size": size, "include_db": include_db})
     return FileResponse(path, media_type="application/zip", filename=f"koneksiwa-backup-{stamp}.zip",
                         headers={"Cache-Control": "no-store"}, background=BackgroundTask(os.remove, path))
