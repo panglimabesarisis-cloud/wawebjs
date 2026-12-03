@@ -14,6 +14,10 @@ from core import db, log, log_event, now_iso, new_id
 SESS_DIR = Path(__file__).parent / "wa_sessions"
 SESS_DIR.mkdir(exist_ok=True)
 ACTIVE_STATES = ["connected", "reconnecting", "pairing", "qr_ready"]
+# Only these may be restarted automatically. "disconnected" (manual/logout) and "error" (ban, connect failure) stay put.
+HEAL_STATES = ["connected", "reconnecting"]
+CONNECT_WAIT_SEC = 20
+SEND_FAIL_RESTART_SEC = 300
 
 
 class DeviceNotConnected(Exception):
@@ -44,6 +48,16 @@ class DeviceManager:
         self.on_message = None
         self.on_status = None
         self._hb_task = None
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._started: dict[str, float] = {}
+        self._misses: dict[str, int] = {}
+        self._fail_restart: dict[str, float] = {}
+        self._tasks: set[asyncio.Task] = set()
+
+    def _spawn(self, coro):
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     def session_path(self, device_id: str) -> Path:
         return SESS_DIR / f"{device_id}.db"
@@ -152,6 +166,7 @@ class DeviceManager:
         c = NewAClient(str(path), uuid=device_id)
         self._register(device_id, c)
         self.clients[device_id] = c
+        self._started[device_id] = asyncio.get_running_loop().time()
         if has_session:
             await self.set_status(device_id, "reconnecting")
         task = await c.connect()
@@ -163,9 +178,56 @@ class DeviceManager:
             msg = str(exc) if exc else "Koneksi berhenti"
             self.clients.pop(device_id, None)
             self.qr.pop(device_id, None)
-            asyncio.create_task(self.set_status(device_id, "error", msg[:300]))
+            self._spawn(self._client_ended(device_id, msg[:300]))
 
         task.add_done_callback(done)
+
+    async def _client_ended(self, device_id: str, msg: str):
+        dev = await db.devices.find_one({"id": device_id}, {"_id": 0, "status": 1})
+        status = "reconnecting" if dev and dev.get("status") in HEAL_STATES else "error"
+        await self.set_status(device_id, status, msg)
+
+    async def ensure_connected(self, device_id: str) -> bool:
+        """True when the device can send; restarts a dropped session first (same as clicking Reconnect)."""
+        if await self.is_connected(device_id):
+            return True
+        async with self._locks.setdefault(device_id, asyncio.Lock()):
+            if await self.is_connected(device_id):
+                return True
+            dev = await db.devices.find_one({"id": device_id}, {"_id": 0, "status": 1})
+            if not dev or dev.get("status") not in HEAL_STATES or not self.session_path(device_id).exists():
+                return False
+            loop = asyncio.get_running_loop()
+            # a client that was only just started is still connecting: wait, don't restart it
+            if device_id not in self.clients or loop.time() - self._started.get(device_id, 0) > CONNECT_WAIT_SEC:
+                await log_event("device", "Reconnect otomatis", "warn", device_id)
+                try:
+                    await self.start(device_id)
+                except Exception as exc:
+                    log.warning("auto reconnect %s: %s", device_id, exc)
+                    return False
+            deadline = loop.time() + CONNECT_WAIT_SEC
+            while loop.time() < deadline:
+                if await self.is_connected(device_id):
+                    return True
+                await asyncio.sleep(0.5)
+            return False
+
+    async def _restart_after_send_failure(self, device_id: str):
+        """The library can report "connected" on a dead session. Restart it, but never resend (no duplicates)."""
+        now = asyncio.get_running_loop().time()
+        if now - self._fail_restart.get(device_id, float("-inf")) < SEND_FAIL_RESTART_SEC:
+            return
+        self._fail_restart[device_id] = now
+        async with self._locks.setdefault(device_id, asyncio.Lock()):
+            dev = await db.devices.find_one({"id": device_id}, {"_id": 0, "status": 1})
+            if not dev or dev.get("status") not in HEAL_STATES:
+                return
+            await log_event("device", "Reconnect otomatis setelah gagal kirim", "warn", device_id)
+            try:
+                await self.start(device_id)
+            except Exception as exc:
+                log.warning("restart after send failure %s: %s", device_id, exc)
 
     async def stop(self, device_id: str, wipe: bool = False):
         c = self.clients.pop(device_id, None)
@@ -173,6 +235,11 @@ class DeviceManager:
         if c:
             try:
                 await c.stop()
+                # neonize also calls Stop(uuid) when the old object is garbage collected,
+                # which would kill the next client of the same device.
+                finalizer = getattr(c, "_stop_finalizer", None)
+                if finalizer:
+                    finalizer.detach()
             except Exception as exc:
                 log.warning("stop %s: %s", device_id, exc)
             await self._end_session(device_id, "stopped")
@@ -199,9 +266,9 @@ class DeviceManager:
 
     async def send(self, device_id: str, to: str, kind: str, text: str | None = None,
                    url: str | None = None, caption: str | None = None, filename: str | None = None) -> str:
-        if not await self.is_connected(device_id):
-            raise DeviceNotConnected("Device tidak terhubung")
         jid = to_jid(to)
+        if not await self.ensure_connected(device_id):
+            raise DeviceNotConnected("Device tidak terhubung")
         c = self.clients[device_id]
         for attempt in range(2):
             try:
@@ -218,22 +285,43 @@ class DeviceManager:
                 raise
             except Exception:
                 if attempt == 1 or not await self.is_connected(device_id):
+                    if kind == "text":
+                        self._spawn(self._restart_after_send_failure(device_id))
                     raise
                 await asyncio.sleep(2)
 
     async def heartbeat_loop(self):
         while True:
             await asyncio.sleep(30)
-            for device_id in list(self.clients):
-                try:
-                    if await self.is_connected(device_id):
-                        await db.devices.update_one({"id": device_id}, {"$set": {"last_seen": now_iso(), "status": "connected"}})
-                    else:
-                        dev = await db.devices.find_one({"id": device_id}, {"_id": 0, "status": 1})
-                        if dev and dev.get("status") == "connected":
-                            await self.set_status(device_id, "reconnecting", "Heartbeat gagal")
-                except Exception as exc:
-                    log.warning("heartbeat %s: %s", device_id, exc)
+            try:
+                await self.heartbeat_once()
+            except Exception as exc:
+                log.warning("heartbeat: %s", exc)
+
+    async def heartbeat_once(self):
+        # include devices marked active that no longer have a client in this process
+        ids = set(self.clients)
+        async for d in db.devices.find({"status": {"$in": HEAL_STATES}}, {"_id": 0, "id": 1}):
+            ids.add(d["id"])
+        for device_id in ids:
+            try:
+                if await self.is_connected(device_id):
+                    self._misses.pop(device_id, None)
+                    await db.devices.update_one({"id": device_id}, {"$set": {"last_seen": now_iso(), "status": "connected"}})
+                    continue
+                dev = await db.devices.find_one({"id": device_id}, {"_id": 0, "status": 1})
+                if not dev or dev.get("status") not in HEAL_STATES:
+                    self._misses.pop(device_id, None)
+                    continue
+                if dev["status"] == "connected":
+                    await self.set_status(device_id, "reconnecting", "Heartbeat gagal")
+                # give the library one beat to recover by itself
+                self._misses[device_id] = self._misses.get(device_id, 0) + 1
+                if self._misses[device_id] >= 2:
+                    self._misses.pop(device_id)
+                    self._spawn(self.ensure_connected(device_id))
+            except Exception as exc:
+                log.warning("heartbeat %s: %s", device_id, exc)
 
     async def boot(self):
         async for dev in db.devices.find({"status": {"$in": ACTIVE_STATES}}, {"_id": 0, "id": 1}):
