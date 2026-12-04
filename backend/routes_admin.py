@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import engine
+from config import TIMEZONE
 from core import (db, log_event, new_id, now_iso, current_member, require_admin, ROLES, RANK, IN_ENV, effective_role)
 from wa_manager import manager
 
@@ -55,8 +56,8 @@ async def set_role(user_id: str, body: RoleIn, admin: dict = Depends(require_adm
 # ---------- Dashboard ----------
 @router.get("/dashboard")
 async def dashboard(_: dict = Depends(require_admin)):
-    jkt = ZoneInfo("Asia/Jakarta")
-    start = datetime.combine(datetime.now(jkt).date(), time.min, jkt).astimezone(timezone.utc).isoformat()
+    zone = ZoneInfo(TIMEZONE)
+    start = datetime.combine(datetime.now(zone).date(), time.min, zone).astimezone(timezone.utc).isoformat()
     total = await db.devices.count_documents({})
     connected = await db.devices.count_documents({"status": "connected"})
     disconnected = await db.devices.count_documents({"status": {"$in": ["disconnected", "error", "reconnecting"]}})

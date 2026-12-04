@@ -124,7 +124,9 @@ def require_user(request: Request) -> dict:
     if not _secret_key():
         raise HTTPException(status_code=503, detail="Clerk is not configured")
     auth = request.headers.get("authorization", "")
-    token = auth[7:] if auth.lower().startswith("bearer ") else request.cookies.get("__session", "")
+    # The cookie only reads. Another site can make a browser send it, so changes need the header.
+    cookie = request.cookies.get("__session", "") if request.method in ("GET", "HEAD") else ""
+    token = auth[7:] if auth.lower().startswith("bearer ") else cookie
     if not token:
         raise HTTPException(status_code=401, detail="Not signed in")
     claims = verify_session_token(token)

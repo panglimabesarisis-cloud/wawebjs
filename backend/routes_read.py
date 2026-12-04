@@ -43,6 +43,15 @@ async def read_key(request: Request) -> dict:
     return k
 
 
+def _without_secrets(value):
+    """Webhook steps keep their signing secret inside the workflow: a read key must not see it."""
+    if isinstance(value, dict):
+        return {k: _without_secrets(v) for k, v in value.items() if k != "secret"}
+    if isinstance(value, list):
+        return [_without_secrets(v) for v in value]
+    return value
+
+
 @router.get("/v1/data/calendar-events")
 async def data_calendar(time_min: str | None = None, time_max: str | None = None, calendar_id: str = "primary", _: dict = Depends(read_key)):
     now = datetime.now(timezone.utc)
@@ -64,6 +73,8 @@ async def data(resource: str, page: int = Query(1, ge=1), per_page: int = Query(
     total = await db[coll].count_documents(q)
     docs = await db[coll].find(q, proj).sort(field, -1).skip((page - 1) * per_page).limit(per_page).to_list(per_page)
     items = [{k: v for k, v in d.items() if k != "_id"} for d in docs]
+    if coll == "workflow_definitions":
+        items = [_without_secrets(d) for d in items]
     return {"resource": resource, "page": page, "per_page": per_page, "total": total, "items": items}
 
 

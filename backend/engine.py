@@ -13,6 +13,7 @@ from pymongo.errors import DuplicateKeyError
 
 import google_api as gapi
 import media
+from config import TIMEZONE
 
 from core import db, log, log_event, new_id, now_iso
 from wa_manager import manager, DeviceNotConnected
@@ -39,6 +40,31 @@ async def get_ai_settings() -> dict:
     return {**DEFAULT_AI, **(doc or {})}
 
 
+_tasks: set[asyncio.Task] = set()
+_conv_locks: dict[str, asyncio.Lock] = {}
+
+
+def spawn(coro):
+    """Keeps a reference, so a running task cannot be garbage collected halfway."""
+    task = asyncio.create_task(coro)
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+def conv_lock(conv_id: str) -> asyncio.Lock:
+    return _conv_locks.setdefault(conv_id, asyncio.Lock())
+
+
+async def resume_deliveries():
+    """Deliveries interrupted by a restart are sent again; older than a day are marked failed."""
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    open_states = {"$in": ["pending", "retrying"]}
+    await db.webhook_deliveries.update_many({"status": open_states, "created_at": {"$lt": since}},
+                                            {"$set": {"status": "failed", "error": "Terputus karena server restart"}})
+    async for d in db.webhook_deliveries.find({"status": open_states}, {"_id": 0, "id": 1}):
+        spawn(deliver(d["id"]))
+
+
 # ---------- Webhooks ----------
 def sign(secret: str, ts: str, body: str) -> str:
     return "sha256=" + hmac.new(secret.encode(), f"{ts}.{body}".encode(), hashlib.sha256).hexdigest()
@@ -57,7 +83,7 @@ async def emit_event(event: str, data: dict, event_id: str, device_id: str | Non
             await db.webhook_deliveries.insert_one(delivery)
         except DuplicateKeyError:
             continue
-        asyncio.create_task(deliver(delivery["id"]))
+        spawn(deliver(delivery["id"]))
 
 
 async def deliver(delivery_id: str, max_attempts: int = 3):
@@ -129,6 +155,14 @@ def _extract(ev) -> tuple[str, str]:
     return "other", ""
 
 
+def chat_address(src) -> str:
+    """A chat addressed by LID carries the phone number as the alternative sender: use the number."""
+    chat, alt = src.Chat, getattr(src, "SenderAlt", None)
+    if chat.Server == "lid" and alt is not None and alt.Server == "s.whatsapp.net" and alt.User:
+        chat = alt
+    return f"{chat.User}@{chat.Server}"
+
+
 async def on_wa_message(device_id: str, ev):
     src = ev.Info.MessageSource
     if src.IsFromMe or src.IsGroup or src.Chat.Server in ("broadcast", "newsletter"):
@@ -136,7 +170,7 @@ async def on_wa_message(device_id: str, ev):
     kind, text = _extract(ev)
     if kind == "other" and not text:
         return
-    await process_incoming(device_id, f"{src.Chat.User}@{src.Chat.Server}", ev.Info.ID, kind, text or "", ev.Info.Pushname or "",
+    await process_incoming(device_id, chat_address(src), ev.Info.ID, kind, text or "", ev.Info.Pushname or "",
                            _unwrap(ev.Message) if kind in ("image", "document") else None)
 
 
@@ -175,7 +209,7 @@ async def process_incoming(device_id: str, chat_jid: str, wa_id: str, kind: str,
     await emit_event("message.incoming", {
         "message_id": msg["id"], "wa_id": wa_id, "conversation_id": conv["id"], "from": chat_jid, "phone": contact["phone"],
         "name": contact["name"], "type": kind, "text": text}, f"msg:{device_id}:{wa_id}", device_id)
-    asyncio.create_task(run_automation(conv["id"], msg))
+    spawn(run_automation(conv["id"], msg))
     return msg
 
 
@@ -229,7 +263,7 @@ def keyword_match(text: str, keywords: list[str], match: str = "contains") -> bo
 
 
 def in_business_hours(p: dict) -> bool:
-    now = datetime.now(ZoneInfo(p.get("timezone") or "Asia/Jakarta"))
+    now = datetime.now(ZoneInfo(p.get("timezone") or TIMEZONE))
     days = p.get("days") or [1, 2, 3, 4, 5]
     hm = now.strftime("%H:%M")
     return now.isoweekday() in days and (p.get("start") or "08:00") <= hm < (p.get("end") or "17:00")
@@ -284,6 +318,12 @@ def _pick(reply: str, opts: list[str]) -> int | None:
 
 
 async def run_automation(conv_id: str, incoming: dict):
+    # two quick messages must be handled in order, not both at once
+    async with conv_lock(conv_id):
+        await _automate(conv_id, incoming)
+
+
+async def _automate(conv_id: str, incoming: dict):
     try:
         conv = await db.conversations.find_one({"id": conv_id}, {"_id": 0})
         if conv.get("handoff") or conv.get("automation_paused"):
@@ -340,7 +380,7 @@ MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "mei": 5, "may": 5, "jun": 6, 
 
 def parse_date(text: str | None):
     t = (text or "").lower()
-    today = datetime.now(ZoneInfo("Asia/Jakarta")).date()
+    today = datetime.now(ZoneInfo(TIMEZONE)).date()
     try:
         if m := re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", t):
             return date(int(m[1]), int(m[2]), int(m[3]))

@@ -15,7 +15,7 @@ import os
 from core import db, mongo, log_event, RETIRED_ROLES
 from clerk_auth import clerk_router
 from wa_manager import manager
-import engine  # noqa: F401  (registers WA handlers)
+import engine  # registers WA handlers
 import routes_admin
 import routes_inbox
 import routes_api
@@ -92,10 +92,13 @@ async def api_log(request: Request, call_next):
     return response
 
 
+# Cookies are only shared with origins that are listed by name; "*" never gets them.
+CORS_ORIGINS = [o.strip().rstrip("/") for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
+    allow_credentials="*" not in CORS_ORIGINS,
+    allow_origins=CORS_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -107,6 +110,7 @@ async def startup():
     for old, new in RETIRED_ROLES.items():
         await db.users.update_many({"role": old}, {"$set": {"role": new}})
     app.state.boot_task = asyncio.create_task(manager.boot())
+    app.state.resume_task = asyncio.create_task(engine.resume_deliveries())
     await ai_agents.ensure_default_agent()
 
 

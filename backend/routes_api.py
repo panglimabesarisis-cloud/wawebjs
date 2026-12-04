@@ -73,7 +73,8 @@ async def submit_form(workflow_id: str, body: FormIn, dev: dict = Depends(token_
         contact["name"] = body.name
     vars_ = {str(k)[:40]: str(v)[:1000] for k, v in list(body.fields.items())[:30]}
     text = "\n".join(f"{k}: {v}" for k, v in vars_.items())
-    await engine.execute_workflow(wf, conv, contact, {"text": text, "type": "form", "device_id": dev["id"]}, init_vars=vars_)
+    async with engine.conv_lock(conv["id"]):
+        await engine.execute_workflow(wf, conv, contact, {"text": text, "type": "form", "device_id": dev["id"]}, init_vars=vars_)
     return {"ok": True, "conversation_id": conv["id"]}
 
 

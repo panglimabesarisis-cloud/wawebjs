@@ -57,8 +57,8 @@ export function errMsg(e) {
   return d.message || JSON.stringify(d);
 }
 
-const dtf = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const tf = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" });
+const dtf = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Dubai", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const tf = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Dubai", hour: "2-digit", minute: "2-digit" });
 
 export const fmtTime = (iso) => (iso ? dtf.format(new Date(iso)) : "-");
 export const fmtClock = (iso) => (iso ? tf.format(new Date(iso)) : "");

@@ -9,6 +9,8 @@ from neonize.aioze.events import (
 from neonize.proto.Neonize_pb2 import JID
 from neonize.utils.jid import build_jid
 
+import net_guard
+from config import COUNTRY_CODE
 from core import db, log, log_event, now_iso, new_id
 
 SESS_DIR = Path(__file__).parent / "wa_sessions"
@@ -30,8 +32,10 @@ def to_jid(to: str) -> JID:
         user, server = to.split("@", 1)
         return JID(User=user, Server=server, RawAgent=0, Device=0, Integrator=0, IsEmpty=False)
     digits = "".join(ch for ch in to if ch.isdigit())
-    if digits.startswith("0"):
-        digits = "62" + digits[1:]
+    if digits.startswith("00"):
+        digits = digits[2:]
+    elif digits.startswith("0"):
+        digits = COUNTRY_CODE + digits[1:]
     if len(digits) < 8:
         raise ValueError("Nomor tujuan tidak valid")
     return build_jid(digits)
@@ -275,15 +279,17 @@ class DeviceManager:
         jid = to_jid(to)
         if not await self.ensure_connected(device_id):
             raise DeviceNotConnected("Device tidak terhubung")
+        # downloaded here, never by the library: the URL comes from the caller
+        data = await net_guard.fetch(url) if kind in ("image", "document") else None
         c = self.clients[device_id]
         # no automatic resend: an error can arrive after WhatsApp already accepted the message
         try:
             if kind == "text":
                 resp = await c.send_message(jid, text)
             elif kind == "image":
-                resp = await c.send_image(jid, url, caption=caption or None)
+                resp = await c.send_image(jid, data, caption=caption or None)
             elif kind == "document":
-                resp = await c.send_document(jid, url, caption=caption or None, title=filename, filename=filename)
+                resp = await c.send_document(jid, data, caption=caption or None, title=filename, filename=filename)
             else:
                 raise ValueError(f"Tipe pesan tidak didukung: {kind}")
         except ValueError:
@@ -311,7 +317,12 @@ class DeviceManager:
             try:
                 if await self.is_connected(device_id):
                     self._misses.pop(device_id, None)
-                    await db.devices.update_one({"id": device_id}, {"$set": {"last_seen": now_iso(), "status": "connected"}})
+                    dev = await db.devices.find_one({"id": device_id}, {"_id": 0, "status": 1})
+                    if dev and dev.get("status") != "connected":
+                        # through set_status so the recovery is logged and sent to webhooks
+                        await self.set_status(device_id, "connected")
+                    else:
+                        await db.devices.update_one({"id": device_id}, {"$set": {"last_seen": now_iso()}})
                     continue
                 dev = await db.devices.find_one({"id": device_id}, {"_id": 0, "status": 1})
                 if not dev or dev.get("status") not in HEAL_STATES:

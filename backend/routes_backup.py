@@ -3,6 +3,7 @@ import os
 import tempfile
 import zipfile
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from bson import json_util
@@ -10,11 +11,12 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
+from config import TIMEZONE
 from core import db, log_event, require_admin
 
 router = APIRouter(prefix="/api")
-ROOT = "/app"
-SKIP_DIRS = {"node_modules", ".git", "build", "dist", "__pycache__", ".cache", ".ruff_cache", ".pytest_cache", ".venv", "venv"}
+ROOT = str(Path(__file__).resolve().parent.parent)
+SKIP_DIRS = {"node_modules", ".git", "build", "dist", "__pycache__", ".cache", ".ruff_cache", ".pytest_cache", ".venv", "venv", "wa_sessions"}
 
 
 async def _dump_db(path: str) -> int:
@@ -33,6 +35,8 @@ def _build(path: str):
         for base, dirs, files in os.walk(ROOT):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
             for f in files:
+                if f.startswith(".env") or f.endswith((".pem", ".key")):
+                    continue  # secrets never leave the server in a download
                 full = os.path.join(base, f)
                 if os.path.isfile(full) and not os.path.islink(full):
                     z.write(full, os.path.relpath(full, ROOT))
@@ -40,7 +44,7 @@ def _build(path: str):
 
 @router.get("/backup/zip")
 async def backup_zip(include_db: bool = False, member: dict = Depends(require_admin)):
-    stamp = datetime.now(ZoneInfo("Asia/Jakarta")).strftime("%Y%m%d-%H%M")
+    stamp = datetime.now(ZoneInfo(TIMEZONE)).strftime("%Y%m%d-%H%M")
     fd, path = tempfile.mkstemp(suffix=".zip")
     os.close(fd)
     await asyncio.to_thread(_build, path)

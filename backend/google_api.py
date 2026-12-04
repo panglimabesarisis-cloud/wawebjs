@@ -1,13 +1,15 @@
 import os
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as daytime, timedelta
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import httpx
 
+from config import TIMEZONE as TZ
+
 CONNECTORS_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
 _tokens: dict[str, tuple[str, float]] = {}
-TZ = "Asia/Jakarta"
 SHEET_MIME = "application/vnd.google-apps.spreadsheet"
 
 
@@ -106,7 +108,8 @@ async def delete_event(event_id: str, calendar_id: str = "primary"):
 
 async def is_day_free(d: date, calendar_id: str = "primary") -> bool:
     data = await call("GOOGLE_CALENDAR_CONNECTION_ID", "POST", "https://www.googleapis.com/calendar/v3/freeBusy",
-                      json={"timeMin": f"{d.isoformat()}T00:00:00+07:00", "timeMax": f"{d.isoformat()}T23:59:59+07:00",
+                      json={"timeMin": datetime.combine(d, daytime.min, ZoneInfo(TZ)).isoformat(),
+                            "timeMax": datetime.combine(d, daytime(23, 59, 59), ZoneInfo(TZ)).isoformat(),
                             "timeZone": TZ, "items": [{"id": calendar_id}]})
     return not data.get("calendars", {}).get(calendar_id, {}).get("busy")
 
